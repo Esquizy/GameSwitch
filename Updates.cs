@@ -36,7 +36,7 @@ namespace GameSwitch {
     internal static class Updates {
         const int MaxExe = 25 * 1024 * 1024;
         static readonly string Root=Path.Combine(Store.Root,"Updates");
-        static readonly Regex TagPattern=new Regex(@"^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$",RegexOptions.CultureInvariant);
+        static readonly Regex TagPattern=new Regex(@"^v([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})-dev\.([0-9]{1,6})$",RegexOptions.CultureInvariant);
         static readonly Regex HashPattern=new Regex(@"^[a-fA-F0-9]{64}$",RegexOptions.CultureInvariant);
         static bool SafeUri(Uri uri,bool api) {
             if(uri==null||!uri.IsAbsoluteUri||uri.Scheme!="https"||!uri.IsDefaultPort||uri.UserInfo.Length!=0)return false;
@@ -75,7 +75,7 @@ namespace GameSwitch {
             var valid=new List<ReleaseInfo>();
             foreach(var release in releases??new ReleaseData[0]){
                 if(release==null||release.draft||String.IsNullOrEmpty(release.tag_name)||!TagPattern.IsMatch(release.tag_name))continue;
-                Version version;if(!Version.TryParse(release.tag_name.Substring(1),out version)||version<=current)continue;
+                var match=TagPattern.Match(release.tag_name);Version version;if(!Version.TryParse(match.Groups[1].Value+"."+match.Groups[2].Value,out version)||version<=current)continue;
                 var asset=(release.assets??new ReleaseAsset[0]).FirstOrDefault(a=>a!=null&&a.name=="GameSwitch.exe"&&a.state=="uploaded");
                 if(asset==null||asset.size<=0||asset.size>MaxExe||String.IsNullOrEmpty(asset.digest)||!asset.digest.StartsWith("sha256:",StringComparison.OrdinalIgnoreCase))continue;
                 string hash=asset.digest.Substring(7);
@@ -92,7 +92,7 @@ namespace GameSwitch {
         static void ValidateAssembly(string path,Version version,string digest) {
             if(!HashPattern.IsMatch(digest)||!String.Equals(Hash(path),digest,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Контрольная сумма SHA-256 не совпадает.");
             var assembly=AssemblyName.GetAssemblyName(path);
-            if(assembly.Name!="GameSwitch"||assembly.Version.Major!=version.Major||assembly.Version.Minor!=version.Minor||assembly.Version.Build!=version.Build)throw new InvalidDataException("Версия или имя EXE не соответствуют релизу.");
+            if(assembly.Name!="GameSwitch"||!assembly.Version.Equals(version))throw new InvalidDataException("Версия или имя EXE не соответствуют релизу.");
         }
         public static string Prepare(ReleaseInfo release){
             string stage=Path.Combine(Root,Guid.NewGuid().ToString("N"));
@@ -141,7 +141,7 @@ namespace GameSwitch {
                         try{acquired=mutex.WaitOne(15000);}catch(AbandonedMutexException){acquired=true;}
                         if(!acquired||File.Exists(Store.Pending))throw new InvalidOperationException("GameSwitch занят восстановлением дисплеев.");
                         var oldAssembly=AssemblyName.GetAssemblyName(target);
-                        if(oldAssembly.Name!="GameSwitch"||oldAssembly.Version>new Version(VersionInfo.Current+".0"))throw new InvalidDataException("Исходный файл изменился.");
+                        if(oldAssembly.Name!="GameSwitch"||oldAssembly.Version>new Version(VersionInfo.Current))throw new InvalidDataException("Исходный файл изменился.");
                         File.Copy(target,backup,false);
                         ValidateAssembly(staged,version,args[4]);
                         ReplaceFrom(staged,target);replaced=true;

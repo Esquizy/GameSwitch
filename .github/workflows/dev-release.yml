@@ -1,0 +1,47 @@
+name: Build and release GameSwitch DEV
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: gameswitch-dev-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile standalone Windows executable
+        shell: cmd
+        run: Build.cmd
+      - name: Run internal tests
+        shell: pwsh
+        run: |
+          $test = Start-Process -FilePath (Resolve-Path .\GameSwitch.exe).Path -ArgumentList "--self-test" -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Self-tests failed: $($test.ExitCode)" }
+      - name: Verify executable and publish DEV
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path .\GameSwitch.exe).Path
+          $assembly = [Reflection.AssemblyName]::GetAssemblyName($exe)
+          if ($assembly.Name -ne 'GameSwitch') { throw 'Incorrect assembly name' }
+          $version = $assembly.Version.ToString(3)
+          $revision = $assembly.Version.Revision
+          $tag = "v$version-dev.$revision"
+          $source = Get-Content VersionInfo.cs -Raw
+          if ($source -notmatch ('Display\s*=\s*"' + [regex]::Escape($tag.Substring(1)) + '"')) { throw 'Version mismatch' }
+          Get-FileHash $exe -Algorithm SHA256
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release already exists; increase the development revision to publish."
+            exit 0
+          }
+          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title "GameSwitch $tag" --notes "Experimental development build. Separate settings from stable. Download only GameSwitch.exe."
+          if ($LASTEXITCODE -ne 0) { throw 'DEV release failed' }

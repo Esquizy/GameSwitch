@@ -18,10 +18,14 @@ namespace GameSwitch {
         public bool PcTrusted { get; set; }
         public bool TvTrusted { get; set; }
         public int[] Keys { get; set; }
-        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 3; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B }; }
+        public string TvName { get; set; }
+        public int LastTvMode { get; set; }
+        public bool PadEnabled { get; set; }
+        public PadBinding[] Pads { get; set; }
+        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; Pads=new PadBinding[5]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076 }; }
     }
     internal static class Store {
-        public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameSwitch");
+        public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
         public static string Pc { get { return Path.Combine(Root, "pc.gsprofile"); } }
         public static string Tv { get { return Path.Combine(Root, "tv.gsprofile"); } }
         public static string Pending { get { return Path.Combine(Root, "rollback.gsprofile"); } }
@@ -39,7 +43,9 @@ namespace GameSwitch {
             if (!File.Exists(Settings)) return new Config();
             try {
                 var c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(Settings));
-                if (c == null || c.Keys == null || c.Keys.Length != 4) return new Config();
+                if (c == null || c.Keys == null || c.Keys.Length != 5) return new Config();
+                if(c.Pads==null||c.Pads.Length!=5)c.Pads=new PadBinding[5];
+                c.LastTvMode=c.LastTvMode==2?2:1;
                 c.Delay = Math.Max(1, Math.Min(15, c.Delay));
                 return c;
             } catch (Exception ex) { Log("Settings: " + ex.Message); return new Config(); }
@@ -54,6 +60,7 @@ namespace GameSwitch {
     internal static class Program {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
         [STAThread] static void Main(string[] args) {
+            if(args.Length==1&&args[0]=="--self-test"){Environment.Exit(SelfTests.Run());return;}
             SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
