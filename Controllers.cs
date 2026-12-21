@@ -22,9 +22,10 @@ namespace GameSwitch {
         [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr raw,uint command,IntPtr data,ref uint size,uint header);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint GetRawInputDeviceInfo(IntPtr device,uint command,IntPtr data,ref uint size);
         [DllImport("hid.dll")] static extern int HidP_GetUsages(int type,ushort page,ushort collection,[Out] ushort[] usages,ref uint length,IntPtr preparsed,byte[] report,uint reportLength);
+        [DllImport("hid.dll")] static extern int HidP_GetUsageValue(int type,ushort page,ushort collection,ushort usage,out uint value,IntPtr preparsed,byte[] report,uint reportLength);
         sealed class State {
             public string Device, Name;public ulong Mask;public DateTime Since,Last,PressedAt;
-            public bool Armed,Fired;
+            public bool Armed,Fired;public int Nav,PreviousNav;
         }
         sealed class HidDevice {
             public IntPtr Preparsed;public string Device,Name;
@@ -37,12 +38,12 @@ namespace GameSwitch {
         public ControllerInput(IntPtr hwnd){
             RawAvailable=RegisterRawInputDevices(new[]{new RawDevice{Page=1,Usage=4,Flags=0x2100,Target=hwnd},new RawDevice{Page=1,Usage=5,Flags=0x2100,Target=hwnd}},2,(uint)Marshal.SizeOf(typeof(RawDevice)));
         }
-        void Set(string key,string device,string name,ulong mask){
+        void Set(string key,string device,string name,ulong mask,int nav=0){
             State s;
             if(!states.TryGetValue(key,out s)){s=new State{Device=device,Name=name,Since=DateTime.UtcNow,Armed=mask==0};states.Add(key,s);}
             if(s.Mask!=mask){s.Mask=mask;s.Since=DateTime.UtcNow;}
             if(mask==0){s.Armed=true;s.Fired=false;}
-            s.Last=DateTime.UtcNow;
+            s.Last=DateTime.UtcNow;s.Nav=nav;
         }
         public void Remove(IntPtr h){
             HidDevice d;if(hids.TryGetValue(h,out d)){if(d.Preparsed!=IntPtr.Zero)Marshal.FreeHGlobal(d.Preparsed);hids.Remove(h);}
@@ -85,14 +86,14 @@ namespace GameSwitch {
                     uint n=(uint)usages.Length;
                     if(HidP_GetUsages(0,9,0,usages,ref n,d.Preparsed,report,(uint)len)!=0x00110000)continue;
                     ulong mask=0;for(int j=0;j<(int)n&&j<usages.Length;j++)if(usages[j]>=1&&usages[j]<=64)mask|=1UL<<(usages[j]-1);
-                    Set("hid"+h.ToInt64(),d.Device,d.Name,mask);
+                    int nav=0;uint hat;if(d.Device.StartsWith("HID:054C:")){if(HidP_GetUsageValue(0,1,0,0x39,out hat,d.Preparsed,report,(uint)len)==0x00110000){if(hat==0||hat==1||hat==7)nav=1;else if(hat==3||hat==4||hat==5)nav=2;}if((mask&2)!=0)nav=3;if((mask&4)!=0)nav=4;}Set("hid"+h.ToInt64(),d.Device,d.Name,mask,nav);
                 }
             }finally{Marshal.FreeHGlobal(p);}
         }
         public void Poll(){
             if(xinput)try{
                 for(uint i=0;i<4;i++){XState x;string key="x"+i;
-                    if(XInputGetState(i,out x)==0){ulong mask=(ulong)x.Buttons;if(x.LT>180)mask|=1UL<<16;if(x.RT>180)mask|=1UL<<17;Set(key,"XINPUT","Xbox / XInput",mask);}
+                    if(XInputGetState(i,out x)==0){ulong mask=(ulong)x.Buttons;if(x.LT>180)mask|=1UL<<16;if(x.RT>180)mask|=1UL<<17;int nav=(mask&1)!=0?1:(mask&2)!=0?2:(mask&0x1000)!=0?3:(mask&0x2000)!=0?4:0;Set(key,"XINPUT","Xbox / XInput",mask,nav);}
                     else states.Remove(key);
                 }
             }catch(DllNotFoundException){xinput=false;}catch(EntryPointNotFoundException){xinput=false;}
@@ -128,6 +129,8 @@ namespace GameSwitch {
             return b.Label??DescribeBinding(b.Device,b.Buttons);
         }
         public string LiveButtons {get{return String.Join(" · ",states.Values.Where(x=>x.Mask!=0).Select(x=>DescribeBinding(x.Device,x.Mask,x.Name)).Distinct().ToArray());}}
+        public void ResetMenu(){foreach(var s in states.Values)s.PreviousNav=s.Nav;}
+        public int MenuAction(){int action=0;foreach(var s in states.Values){if(s.PreviousNav==0&&s.Nav!=0)action=s.Nav;s.PreviousNav=s.Nav;}return action;}
         public void Reset(){foreach(var s in states.Values){s.Armed=s.Mask==0;s.Fired=false;}}
         public PadBinding Learn(int holdMs){
             var now=DateTime.UtcNow;

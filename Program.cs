@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -22,9 +22,11 @@ namespace GameSwitch {
         public int LastTvMode { get; set; }
         public bool PadEnabled { get; set; }
         public PadBinding[] Pads { get; set; }
+        public int CloseAction { get; set; }
+        public string[] Outputs { get; set; }
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
-        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto"}; Pads=new PadBinding[5]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076 }; }
+        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto"}; Outputs=new string[3]; Pads=new PadBinding[7]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076, 0x00030077, 0x00030075 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -45,15 +47,22 @@ namespace GameSwitch {
             if (!File.Exists(Settings)) return new Config();
             try {
                 var c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(Settings));
-                if (c == null || c.Keys == null || c.Keys.Length != 5) return new Config();
-                if(c.Pads==null||c.Pads.Length!=5)c.Pads=new PadBinding[5];
-                c.LastTvMode=c.LastTvMode==2?2:1;
-                c.PadHoldMs=Math.Max(500,Math.Min(5000,((c.PadHoldMs<=0?2000:c.PadHoldMs)+250)/500*500));
-                if(c.Microphones==null||c.Microphones.Length!=3)c.Microphones=new[]{"auto","auto","auto"};
-                for(int i=0;i<3;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";
-                c.Delay = Math.Max(1, Math.Min(15, c.Delay));
+                if(c==null)return new Config();
+                Normalize(c);
                 return c;
             } catch (Exception ex) { Log("Settings: " + ex.Message); return new Config(); }
+        }
+        public static void Normalize(Config c){
+            var defaults=new Config();
+            var keys=c.Keys; c.Keys=(int[])defaults.Keys.Clone();
+            if(keys!=null)Array.Copy(keys,c.Keys,Math.Min(keys.Length,7));
+            var pads=c.Pads;c.Pads=new PadBinding[7];if(pads!=null)Array.Copy(pads,c.Pads,Math.Min(pads.Length,7));
+            if(c.Outputs==null||c.Outputs.Length!=3)c.Outputs=new string[3];
+            if(c.Microphones==null||c.Microphones.Length!=3)c.Microphones=new[]{"auto","auto","auto"};
+            for(int i=0;i<3;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";
+            c.Delay=Math.Max(1,Math.Min(15,c.Delay));c.PadHoldMs=Math.Max(500,Math.Min(5000,((c.PadHoldMs<=0?2000:c.PadHoldMs)+250)/500*500));
+            c.LastTvMode=c.LastTvMode==2?2:1;
+            if(c.CloseAction<0||c.CloseAction>2)c.CloseAction=0;
         }
         public static void Save(Config c) {
             Atomic(Settings, f => { var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(c)); f.Write(b,0,b.Length); });

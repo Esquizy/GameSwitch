@@ -43,5 +43,5 @@ jobs:
             Write-Host "Release already exists; increase the development revision to publish."
             exit 0
           }
-          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title "GameSwitch $tag" --notes "Experimental development build. Separate settings from stable. Download only GameSwitch.exe."
+          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title "GameSwitch $tag" --notes-file CHANGELOG.md
           if ($LASTEXITCODE -ne 0) { throw 'DEV release failed' }

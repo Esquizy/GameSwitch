@@ -42,7 +42,7 @@ namespace GameSwitch {
             return a>=0&&b>a?Normal(name.Substring(a+1,b-a-1)):"";
         }
         public static AudioDevice GuessMic(List<AudioDevice> sources,AudioDevice headset,string current){
-            var active=sources.Where(x=>x.State==1&&!Noise(x)).ToList();
+            var active=sources.Where(x=>x.State==1).ToList();
             if(headset!=null){
                 string family=DeviceFamily(headset.Name);
                 var matched=active.Where(x=>(!String.IsNullOrEmpty(headset.Container)&&headset.Container!=Guid.Empty.ToString()&&x.Container==headset.Container)
@@ -50,6 +50,7 @@ namespace GameSwitch {
                 if(matched.Count==1)return matched[0];
                 if(matched.Count>1){var chosen=matched.FirstOrDefault(x=>x.Id==current);if(chosen!=null)return chosen;return null;}
             }
+            active=active.Where(x=>!Noise(x)).ToList();
             var headsets=active.Where(x=>x.IsHeadphones||x.FormFactor==5).ToList();
             var preferred=headsets.FirstOrDefault(x=>x.Id==current);
             if(preferred!=null)return preferred;
@@ -57,17 +58,17 @@ namespace GameSwitch {
             if(headsets.Count>1)return null;
             return active.Count==1?active[0]:active.FirstOrDefault(x=>x.Id==current);
         }
-        public static void FillMic(ComboBox combo,List<AudioDevice> devices,string selected,AudioDevice suggested,bool all){
+        public static void FillMic(DarkCombo combo,List<AudioDevice> devices,string selected,AudioDevice suggested,bool all){
             combo.Items.Clear();
             combo.Items.Add(new AudioDevice{Id="auto",Name="Авто"+(suggested==null?" (без уверенного выбора)":" — "+suggested.Name),State=1});
             combo.Items.Add(new AudioDevice{Id="keep",Name="Не менять микрофон",State=1});
-            foreach(var d in devices.Where(x=>all||x.Id==selected||(x.State==1&&!Noise(x))))combo.Items.Add(d);
+            foreach(var d in devices.Where(x=>all||x.Id==selected||(x.State==1||x.FormFactor==4||x.FormFactor==5||x.IsHeadphones||x==suggested)))combo.Items.Add(d);
             for(int i=0;i<combo.Items.Count;i++)if(((AudioDevice)combo.Items[i]).Id==selected){combo.SelectedIndex=i;return;}
             if(!String.IsNullOrEmpty(selected)&&selected!="auto"&&selected!="keep"){combo.Items.Add(new AudioDevice{Id=selected,Name="Сохранённый микрофон (не найден)",State=0});combo.SelectedIndex=combo.Items.Count-1;}
             else combo.SelectedIndex=0;
         }
-        public static string Id(ComboBox c){var a=c.SelectedItem as AudioDevice;return a==null?null:a.Id;}
-        public static void Fill(ComboBox combo,List<AudioDevice> devices,string role,string tv,string selected,string current,bool all){
+        public static string Id(DarkCombo c){var a=c.SelectedItem as AudioDevice;return a==null?null:a.Id;}
+        public static void Fill(DarkCombo combo,List<AudioDevice> devices,string role,string tv,string selected,string current,bool all){
             combo.Items.Clear();foreach(var a in Filter(devices,role,tv,selected,all))combo.Items.Add(a);
             string id=selected; if(String.IsNullOrEmpty(id)){var guess=Guess(devices,role,tv,current);if(guess!=null)id=guess.Id;}
             for(int i=0;i<combo.Items.Count;i++)if(((AudioDevice)combo.Items[i]).Id==id){combo.SelectedIndex=i;break;}
@@ -75,14 +76,14 @@ namespace GameSwitch {
     }
 
     internal sealed class SetupDialog : Form {
-        ComboBox television,hp,ta;CheckedListBox monitors;CheckBox all;
+        DarkCombo television,hp,ta;CheckedListBox monitors;CheckBox all;
         readonly List<ScreenTarget> screens;readonly List<AudioDevice> audio;readonly Config cfg;readonly string currentAudio;
         Label info;
         public ScreenTarget Tv {get {return television.SelectedItem as ScreenTarget;}}
         public List<ScreenTarget> Monitors {get{return monitors.CheckedItems.Cast<ScreenTarget>().ToList();}}
         public string Headphones {get{return AudioHints.Id(hp);}}
         public string TvAudio {get{return AudioHints.Id(ta);}}
-        ComboBox Combo(){return new ComboBox{Width=620,DropDownWidth=680,DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=Theme.Font(10)};}
+        DarkCombo Combo(){return new DarkCombo{Width=620,DropDownWidth=680,BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=Theme.Font(10)};}
         public SetupDialog(List<ScreenTarget> devices,List<AudioDevice> endpoints, Config settings,string current):base(){
             screens=devices;audio=endpoints;cfg=settings;currentAudio=current;
             Text="GameSwitch · Быстрая настройка";Icon=Theme.MakeIcon();StartPosition=FormStartPosition.CenterScreen;
