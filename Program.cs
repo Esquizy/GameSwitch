@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -24,14 +25,24 @@ namespace GameSwitch {
         public PadBinding[] Pads { get; set; }
         public int CloseAction { get; set; }
         public string[] Outputs { get; set; }
+        public bool FocusGames {get;set;}
+        public bool CombinedTrusted {get;set;}
+        public string CombinedPrimary {get;set;}
+        public int TvHz {get;set;}
+        public int TvWidth {get;set;}
+        public int TvHeight {get;set;}
+        public bool ToastEnabled {get;set;}
+        public int ToastSeconds {get;set;}
+        public int ToastPosition {get;set;}
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
-        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto"}; Outputs=new string[3]; Pads=new PadBinding[7]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076, 0x00030077, 0x00030075 }; }
+        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076, 0x00030077, 0x00030075, 0x00030074 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
         public static string Pc { get { return Path.Combine(Root, "pc.gsprofile"); } }
         public static string Tv { get { return Path.Combine(Root, "tv.gsprofile"); } }
+        public static string Combined { get { return Path.Combine(Root, "combined.gsprofile"); } }
         public static string Pending { get { return Path.Combine(Root, "rollback.gsprofile"); } }
         static readonly string Settings = Path.Combine(Root, "settings.json");
         static readonly object LogLock = new object();
@@ -55,11 +66,14 @@ namespace GameSwitch {
         public static void Normalize(Config c){
             var defaults=new Config();
             var keys=c.Keys; c.Keys=(int[])defaults.Keys.Clone();
-            if(keys!=null)Array.Copy(keys,c.Keys,Math.Min(keys.Length,7));
-            var pads=c.Pads;c.Pads=new PadBinding[7];if(pads!=null)Array.Copy(pads,c.Pads,Math.Min(pads.Length,7));
-            if(c.Outputs==null||c.Outputs.Length!=3)c.Outputs=new string[3];
-            if(c.Microphones==null||c.Microphones.Length!=3)c.Microphones=new[]{"auto","auto","auto"};
-            for(int i=0;i<3;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";
+            if(keys!=null)Array.Copy(keys,c.Keys,Math.Min(keys.Length,8));
+            var pads=c.Pads;c.Pads=new PadBinding[8];if(pads!=null)Array.Copy(pads,c.Pads,Math.Min(pads.Length,8));
+            var oldOutputs=c.Outputs;c.Outputs=new string[4];if(oldOutputs!=null)Array.Copy(oldOutputs,c.Outputs,Math.Min(4,oldOutputs.Length));
+            var oldMics=c.Microphones;c.Microphones=new[]{"auto","auto","auto","auto"};if(oldMics!=null)Array.Copy(oldMics,c.Microphones,Math.Min(4,oldMics.Length));
+            for(int i=0;i<4;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";
+            if(c.Keys.Take(7).Contains(c.Keys[7])){for(int key=0x70;key<=0x87;key++){int v=0x00030000|key;if(!c.Keys.Take(7).Contains(v)){c.Keys[7]=v;break;}}}
+            c.ToastSeconds=Math.Max(2,Math.Min(15,c.ToastSeconds<=0?5:c.ToastSeconds));c.ToastPosition=Math.Max(0,Math.Min(8,c.ToastPosition));
+            if(c.TvHz<-1||c.TvHz>1000)c.TvHz=0;if(c.TvWidth<0||c.TvHeight<0||c.TvWidth>16384||c.TvHeight>16384||(c.TvWidth==0)!=(c.TvHeight==0)){c.TvWidth=0;c.TvHeight=0;}
             c.Delay=Math.Max(1,Math.Min(15,c.Delay));c.PadHoldMs=Math.Max(500,Math.Min(5000,((c.PadHoldMs<=0?2000:c.PadHoldMs)+250)/500*500));
             c.LastTvMode=c.LastTvMode==2?2:1;
             if(c.CloseAction<0||c.CloseAction>2)c.CloseAction=0;

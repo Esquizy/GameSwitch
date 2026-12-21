@@ -38,8 +38,12 @@ namespace GameSwitch {
                 Assert(ControllerInput.DescribeBinding("HID:054C:0CE6",0x12).Contains("Крестик")&&ControllerInput.DescribeBinding("HID:054C:0CE6",0x12).Contains("L1"),"DualSense labels");
                 var cfg=new Config();cfg.PadHoldMs=3500;cfg.Microphones[2]="keep";cfg.Pads[4]=new PadBinding{Device="XINPUT",Mask="300",Label="LB + RB"};
                 var ser=new JavaScriptSerializer();var roundtrip=ser.Deserialize<Config>(ser.Serialize(cfg));
-                Assert(roundtrip.Pads[4].Buttons==0x300&&roundtrip.Keys.Length==7&&roundtrip.PadHoldMs==3500&&roundtrip.Microphones[2]=="keep","gamepad configuration roundtrip");
-                var legacy=new Config{Keys=new[]{1,2,3,4,5},Pads=new PadBinding[5]};legacy.Pads[0]=new PadBinding{Mask="3"};Store.Normalize(legacy);Assert(legacy.Keys[0]==1&&legacy.Keys[5]==0x00030077&&legacy.Pads[0].Buttons==3&&legacy.Pads.Length==7,"legacy migration");
+                Assert(roundtrip.Pads[4].Buttons==0x300&&roundtrip.Keys.Length==8&&roundtrip.PadHoldMs==3500&&roundtrip.Microphones[2]=="keep","gamepad configuration roundtrip");
+                var legacy=new Config{Keys=new[]{1,2,3,4,5},Pads=new PadBinding[5]};legacy.Pads[0]=new PadBinding{Mask="3"};Store.Normalize(legacy);Assert(legacy.Keys[0]==1&&legacy.Keys[5]==0x00030077&&legacy.Pads[0].Buttons==3&&legacy.Pads.Length==8,"legacy migration");
+                Assert(legacy.Microphones.Length==4&&legacy.Outputs.Length==4&&legacy.Keys[7]==0x00030074,"dev4 settings migration");
+                var modes=new[]{new DisplayModes.Mode{Width=3840,Height=2160,Hz=60},new DisplayModes.Mode{Width=3840,Height=2160,Hz=144},new DisplayModes.Mode{Width=1920,Height=1080,Hz=240}};
+                Assert(DisplayModes.Choose(modes,3840,2160,-1).Hz==144&&DisplayModes.Choose(modes,3840,2160,120)==null,"refresh selection constrained to resolution");
+                Assert(DisplayModes.IsExtended(p),"extended unique sources");
                 Assert(new Config().PadHoldMs==2000&&new Config().Microphones.All(x=>x=="auto"),"new default settings");
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
