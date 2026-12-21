@@ -111,6 +111,7 @@ namespace GameSwitch {
             LostFocus+=(s,e)=>{FlatAppearance.BorderColor=Theme.Accent;Text=Format(Value);};
         }
         public static string Format(int value) {
+            if(value==0)return "Не назначено";
             int m=value>>16; var parts=new List<string>();
             if((m&2)!=0)parts.Add("Ctrl"); if((m&1)!=0)parts.Add("Alt"); if((m&4)!=0)parts.Add("Shift");
             if((m&8)!=0)parts.Add("Win"); parts.Add(((Keys)(value&0xFFFF)).ToString());
@@ -119,6 +120,7 @@ namespace GameSwitch {
         protected override void OnKeyDown(KeyEventArgs e) {
             if(e.KeyCode==Keys.Tab){base.OnKeyDown(e);return;}
             e.Handled=true;e.SuppressKeyPress=true;
+            if(e.KeyCode==Keys.Delete&& !e.Control&&!e.Alt&&!e.Shift){Value=0;Text=Format(Value);return;}
             if(e.KeyCode==Keys.ControlKey||e.KeyCode==Keys.ShiftKey||e.KeyCode==Keys.Menu)return;
             int mods=(e.Control?2:0)|(e.Alt?1:0)|(e.Shift?4:0);
             if(mods==0&&((int)e.KeyCode<(int)Keys.F13||(int)e.KeyCode>(int)Keys.F24))return;
@@ -239,6 +241,7 @@ namespace GameSwitch {
                     else if(id==104)BeginInvoke(new Action(()=>ToggleAudio()));
                     else if(id==105)BeginInvoke(new Action(()=>SmartSwitch()));
                     else if(id==107)BeginInvoke(new Action(ShowQuickMenu));else if(id==108)BeginInvoke(new Action(()=>RunMode(3,false)));
+                    else if(id>=CustomKeyBase&&id<CustomKeyBase+cfg.CustomProfiles.Count){var p=cfg.CustomProfiles[id-CustomKeyBase];BeginInvoke(new Action(()=>RunMode(3,false,p)));}
                 }
             }
             base.WndProc(ref m);ResizeHit(ref m);
@@ -247,17 +250,17 @@ namespace GameSwitch {
             Unbind();
             var errors=new List<string>();
             for(int i=0;i<8;i++){
-                int v=values[i]; uint mods=(uint)(v>>16)|0x4000;
+                int v=values[i]; if(v==0)continue; uint mods=(uint)(v>>16)|0x4000;
                 if(!RegisterHotKey(Handle,101+i,mods,(uint)(v&0xffff)))errors.Add(KeyField.Format(v));
             }
+            for(int i=0;i<cfg.CustomProfiles.Count;i++){int v=cfg.CustomProfiles[i].Key;if(v!=0&&!RegisterHotKey(Handle,CustomKeyBase+i,(uint)(v>>16)|0x4000,(uint)(v&0xffff)))errors.Add(KeyField.Format(v));}
             return errors.Count==0?null:"Хоткей занят: "+String.Join("; ",errors)+". Закройте другие программы или измените сочетания.";
         }
-        void Unbind(){if(IsHandleCreated)for(int i=101;i<=108;i++)UnregisterHotKey(Handle,i);}
-        void PauseOrdinaryHotkeys(){if(IsHandleCreated)for(int i=101;i<=108;i++)UnregisterHotKey(Handle,i);}
+        void Unbind(){if(IsHandleCreated){for(int i=101;i<=108;i++)UnregisterHotKey(Handle,i);for(int i=0;i<CustomLimit;i++)UnregisterHotKey(Handle,CustomKeyBase+i);}}
+        void PauseOrdinaryHotkeys(){Unbind();}
         void ResumeOrdinaryHotkeys(){
             if(!IsHandleCreated||fields.Any(f=>f.Focused))return;
-            for(int i=101;i<=108;i++)UnregisterHotKey(Handle,i);
-            for(int i=0;i<8;i++){int v=cfg.Keys[i];if(!RegisterHotKey(Handle,101+i,(uint)(v>>16)|0x4000,(uint)(v&0xffff)))Report("Хоткей занят: "+KeyField.Format(v),true);}
+            var error=BindHotkeys(cfg.Keys);if(error!=null)Report(error,true);
         }
         void MakeTray(){
             tray=new NotifyIcon{Icon=Icon,Text="GameSwitch",Visible=true};
@@ -353,10 +356,11 @@ namespace GameSwitch {
             Line("ПК",microphones[0]);Line("ТВ + наушники",microphones[1]);Line("ТВ + динамики",microphones[2]);Line("ПК + ТВ",microphones[3]);
             showAudio=Check("Показать все аудиоустройства",false);showAudio.CheckedChanged+=(s,e)=>LoadAudio(false);settingsFlow.Controls.Add(showAudio);
             var reload=Theme.Button("Найти звук заново");reload.Width=230;reload.Click+=(s,e)=>{headphones.SelectedIndex=-1;tvAudio.SelectedIndex=-1;LoadAudio(true,true);};settingsFlow.Controls.Add(reload);
-            Section("Клавиатура","Нажмите на поле и зажмите нужное сочетание клавиш.");
+            Section("Клавиатура","Нажмите на поле и зажмите сочетание. Delete — отключить. Аварийный возврат обязателен.");
             fields=new KeyField[8];
             string[] names={"ПК","ТВ + наушники","ТВ + динамики","Смена звука","Быстрое переключение","Аварийный возврат","Быстрое меню","ПК + ТВ"};
             for(int i=0;i<8;i++){fields[i]=new KeyField(cfg.Keys[i]);fields[i].Enter+=(s,e)=>PauseOrdinaryHotkeys();fields[i].Leave+=(s,e)=>BeginInvoke(new Action(ResumeOrdinaryHotkeys));Line(names[i],fields[i]);}
+            var minimal=Theme.Button("Оставить основные хоткеи");minimal.Width=300;minimal.Click+=(s,e)=>{for(int j=0;j<8;j++)if(j!=4&&j!=5&&j!=6){fields[j].Value=0;fields[j].Text=KeyField.Format(0);}Report("Нажмите «Сохранить настройки».");};settingsFlow.Controls.Add(minimal);
             Section("Геймпады","Xbox / XInput и PlayStation / HID. Нажмите и удерживайте сочетание; отпустите кнопки перед повтором.");
             padEnabled=Check("Разрешить хоткеи геймпада",cfg.PadEnabled);settingsFlow.Controls.Add(padEnabled);
             padEnabled.CheckedChanged+=(s,e)=>{cfg.PadEnabled=padEnabled.Checked;Store.Save(cfg);if(controllers!=null)controllers.Reset();};
@@ -365,7 +369,8 @@ namespace GameSwitch {
             Line("Время удержания",padHold);
             padHold.ValueChanged+=(s,e)=>{cfg.PadHoldMs=padHold.Value;try{Store.Save(cfg);}catch(Exception ex){Report(ex.Message,true);}if(controllers!=null)controllers.Reset();UpdatePadButtons();};
             padButtons=new Button[8];
-            for(int i=0;i<8;i++){int ix=i;var b=Theme.Button(PadCaption(i));b.Width=430;b.Click+=(s,e)=>BeginLearn(ix);padButtons[i]=b;Line(names[i],b);}
+            for(int i=0;i<8;i++){int ix=i;var b=Theme.Button(PadCaption(i));b.Width=430;b.Click+=(s,e)=>BeginLearn(ix);padButtons[i]=b;var clear=new ContextMenuStrip();clear.Items.Add("Снять назначение",null,(s,e)=>{cfg.Pads[ix]=null;Store.Save(cfg);padLearn=-1;controllers.Reset();UpdatePadButtons();RefreshState();});b.ContextMenuStrip=clear;Line(names[i],b);}
+            var minimalPads=Theme.Button("Оставить основные кнопки");minimalPads.Width=300;minimalPads.Click+=(s,e)=>{for(int j=0;j<8;j++)if(j!=4&&j!=5&&j!=6)cfg.Pads[j]=null;Store.Save(cfg);padLearn=-1;controllers.Reset();UpdatePadButtons();RefreshState();};settingsFlow.Controls.Add(minimalPads);
             var clearPads=Theme.Button("Очистить назначения геймпада");clearPads.Width=285;clearPads.Click+=(s,e)=>{if(MessageBox.Show(this,"Удалить все хоткеи геймпада?","GameSwitch",MessageBoxButtons.YesNo)==DialogResult.Yes){cfg.Pads=new PadBinding[8];Store.Save(cfg);padLearn=-1;UpdatePadButtons();if(controllers!=null)controllers.Reset();}};settingsFlow.Controls.Add(clearPads);
             Section("Steam и программа","Настройки применяются после сохранения. Игры не закрываются.");
             steam=Check("Запускать Steam Big Picture на ТВ",cfg.Steam);settingsFlow.Controls.Add(steam);focusGameCheck=Check("Выводить новые игры Steam поверх Big Picture на ТВ",cfg.FocusGames);settingsFlow.Controls.Add(focusGameCheck);
@@ -508,7 +513,8 @@ namespace GameSwitch {
         void SaveSettings(){
             if(busy)return;
             int[] proposed=fields.Select(f=>f.Value).ToArray();
-            if(proposed.Distinct().Count()!=8){Report("Хоткеи должны отличаться.",true);return;}
+            if(proposed[5]==0){Report("Назначьте аварийный возврат.",true);return;}
+            if(proposed.Where(k=>k!=0).Distinct().Count()!=proposed.Count(k=>k!=0)||cfg.CustomProfiles.Any(p=>p.Key!=0&&proposed.Contains(p.Key))){Report("Хоткеи должны отличаться.",true);return;}
             string hp=Selected(headphones),ta=Selected(tvAudio);
             if(hp!=null&&hp==ta){Report("Выберите два разных аудиоустройства.",true);return;}
             var error=BindHotkeys(proposed);
@@ -583,7 +589,8 @@ namespace GameSwitch {
                 var headset=outputs.FirstOrDefault(x=>x.Id==cfg.Headphones)??AudioHints.Guess(outputs,"hp",cfg.TvName,a==null?null:a.Id);
                 var autoMic=AudioHints.GuessMic(inputs,headset,mic==null?null:mic.Id);
                 bool isPc=p.SameTargets(pc),isTv=p.SameTargets(tv),isCombined=p.SameTargets(combined);
-                current.Text=isPc?"Рабочий стол":isTv?"Игра на телевизоре":isCombined?"ПК + ТВ":"Текущие дисплеи";
+                var activeCustom=cfg.CustomProfiles.FirstOrDefault(x=>{try{return p.SameDesktop(x.Snapshot());}catch{return false;}});
+                current.Text=activeCustom!=null?activeCustom.Name:isPc?"Рабочий стол":isTv?"Игра на телевизоре":isCombined?"ПК + ТВ":"Текущие дисплеи";
                 sub.Text=p.Count+" активных диспл.  •  "+(a==null?"звук недоступен":a.Name)+"  •  "+(mic==null?"микрофон не найден":mic.Name);
                 for(int i=0;i<5;i++){
                     var c=cards[i];int index=i==4?4:i==3?7:i;
@@ -626,40 +633,41 @@ namespace GameSwitch {
             if(!emergency&&tv==null){Report("Сначала настройте экраны.",true);ShowWindow();QuickSetup();return false;}
             return true;
         }
-        async void RunMode(int mode,bool emergency){
+        async void RunMode(int mode,bool emergency,CustomScreenProfile custom=null){
             if(!ReadyForSwitch(emergency))return;
-            if(mode==3&&combined==null){ShowWindow();if(!ConfigureCombined())return;}
+            if(custom==null&&mode==3&&combined==null){ShowWindow();if(!ConfigureCombined())return;}
             busy=true;UpdateButtons();
             DisplayProfile before=null;string beforeAudio=null;
             bool attempted=false, hasPending=false;
             Exception failure=null;
             try{
               try{
-                var target=ProfileFor(mode);
+                var target=custom==null?ProfileFor(mode):custom.Snapshot();
                 before=await Task.Run(()=>Displays.Capture());try{beforeAudio=Audio.Default().Id;}catch{}
                 bool wasTv=before.SameTargets(tv);
                 if((mode==1||mode==2)&&!wasTv&&cfg.Steam)CaptureSteamWindow();
-                bool same=before.SameTargets(target)&&!emergency;
-                bool television=mode!=0&&tv!=null;
+                bool same=custom==null&&before.SameDesktop(target)&&!emergency;
+                bool television=custom==null&&mode!=0&&tv!=null;
                 string tvTarget=television?tv.Targets[0]:null;
                 bool preference=television&&(cfg.TvHz!=0||cfg.TvWidth!=0);
                 bool needsPreference=preference&&(!same||await Task.Run(()=>DisplayModes.NeedsChange(tvTarget,cfg.TvWidth,cfg.TvHeight,cfg.TvHz)));
-                bool primaryChange=mode==3&&!String.IsNullOrEmpty(cfg.CombinedPrimary)&&(!same||!PrimaryMatches(before,cfg.CombinedPrimary));
+                string primary=custom==null?cfg.CombinedPrimary:custom.Primary;
+                bool primaryChange=mode==3&&!String.IsNullOrEmpty(primary)&&(!same||!PrimaryMatches(before,primary));
                 string displayWarning=null;
                 if(!same||needsPreference||primaryChange){
                     before.Save(Store.Pending);hasPending=true;attempted=true;Report("Переключение дисплеев…");
                     if(!same)await Task.Run(()=>Displays.Apply(target));
-                    if(mode==3&&!DisplayModes.IsExtended(Displays.Capture()))throw new InvalidOperationException("Windows не создала расширенный рабочий стол.");
+                    if(mode==3&&target.Count>1&&!DisplayModes.IsExtended(Displays.Capture()))throw new InvalidOperationException("Windows не создала расширенный рабочий стол.");
                     if(needsPreference)displayWarning=await Task.Run(()=>DisplayModes.Apply(tvTarget,cfg.TvWidth,cfg.TvHeight,cfg.TvHz));
-                    if(primaryChange){var active=Displays.Capture();if(!PrimaryMatches(active,cfg.CombinedPrimary))await Task.Run(()=>Displays.Apply(DisplayModes.Primary(active,cfg.CombinedPrimary)));}
+                    if(primaryChange){var active=Displays.Capture();if(!PrimaryMatches(active,primary))await Task.Run(()=>Displays.Apply(DisplayModes.Primary(active,primary)));}
                     if(emergencyQueued&&!emergency)throw new OperationCanceledException("Аварийный возврат");
-                    bool test=mode==0?!cfg.PcTrusted:mode==3?!cfg.CombinedTrusted:!cfg.TvTrusted;
+                    bool test=custom!=null|| (!same&&before.SameTargets(target))|| (mode==0?!cfg.PcTrusted:mode==3?!cfg.CombinedTrusted:!cfg.TvTrusted);
                     if((test||needsPreference||primaryChange)&&!emergency){
                         confirm=new ConfirmDisplay();confirm.StartPosition=FormStartPosition.Manual;var area=Screen.PrimaryScreen.WorkingArea;confirm.Location=new Point(area.Left+(area.Width-confirm.Width)/2,area.Top+(area.Height-confirm.Height)/2);
                         if(confirm.ShowDialog()!=DialogResult.OK){confirm.Dispose();confirm=null;throw new OperationCanceledException("Проверка отменена. Возвращаем дисплеи.");}
                         confirm.Dispose();confirm=null;
                     }
-                    if(!emergency){var actual=Displays.Capture();SaveActualProfile(mode,actual);}
+                    if(!emergency){var actual=Displays.Capture();if(custom==null)SaveActualProfile(mode,actual);else{custom.Paths=actual.Paths;custom.Modes=actual.Modes;Store.Save(cfg);}}
                 }
                 if(same&&target.Modes.Length==0)SaveActualProfile(mode,Displays.Capture());
                 if(hasPending){File.Delete(Store.Pending);hasPending=false;}
@@ -667,15 +675,15 @@ namespace GameSwitch {
                 Report("Переключение звука…");
                 var warnings=new List<string>();if(displayWarning!=null)warnings.Add(displayWarning);
                 try{
-                    string id=OutputFor(mode);
+                    string id=custom==null?OutputFor(mode):custom.Output;
                     if(String.IsNullOrEmpty(id)){
                         var found=await Task.Run(()=>AudioHints.Guess(Audio.List(),mode==2?"tv":"hp",cfg.TvName,beforeAudio));
                         if(found!=null){id=found.Id;if(mode==2)cfg.TvAudio=id;else cfg.Headphones=id;Store.Save(cfg);LoadAudio(false);}
                     }
-                    if(!String.IsNullOrEmpty(id))await Task.Run(()=>Audio.Set(id));else warnings.Add("Выберите устройство звука в настройках.");
+                    if(id=="keep"){}else if(!String.IsNullOrEmpty(id))await Task.Run(()=>Audio.Set(id));else warnings.Add("Выберите устройство звука в настройках.");
                 }catch(Exception audioError){warnings.Add("Звук: "+audioError.Message);}
                 if(!emergency)try{
-                    string choice=cfg.Microphones[mode];
+                    string choice=custom==null?cfg.Microphones[mode]:custom.Mic;
                     if(choice!="keep"){
                         string inputId=choice;
                         if(choice=="auto"){
@@ -690,7 +698,7 @@ namespace GameSwitch {
                         else warnings.Add("Микрофон: нет уверенного выбора, текущий оставлен.");
                     }
                 }catch(Exception micError){warnings.Add("Микрофон: "+micError.Message);}
-                if(cfg.Steam&&!emergency){
+                if(custom==null&&cfg.Steam&&!emergency){
                     if((mode==0||mode==3)&&(session||wasTv)){
                         if(Process.GetProcessesByName("steam").Length>0){string err=TrySteam(false);if(err!=null)warnings.Add(err);}
                         session=false;await RestoreSteamWindow();
@@ -700,7 +708,7 @@ namespace GameSwitch {
                 }
                 if(mode==1||mode==2){cfg.LastTvMode=mode;Store.Save(cfg);}
                 if(warnings.Count>0)Report("Дисплеи готовы. "+String.Join(" | ",warnings),true);
-                else Report(cards[mode].Title+" активирован.");ShowSwitchToast(cards[mode].Title,warnings);
+                else Report((custom==null?cards[mode].Title:custom.Name)+" активирован.");ShowSwitchToast(custom==null?cards[mode].Title:custom.Name,warnings);
             }catch(Exception ex){ failure=ex; }
               if(failure!=null){
                 Exception ex=failure;

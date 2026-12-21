@@ -160,6 +160,7 @@ namespace GameSwitch {
             }
         }
         readonly HashSet<IntPtr> knownGameWindows=new HashSet<IntPtr>();bool gameWatch;
+        IntPtr retryGame=IntPtr.Zero;DateTime retryUntil;
         bool IsSteamGameWindow(IntPtr h){
             if((!IsWindowVisible(h)&&!IsIconic(h))||String.IsNullOrEmpty(WindowTitle(h))||SteamWindow(h))return false;
             try{uint id;GetWindowThreadProcessId(h,out id);using(var p=Process.GetProcessById((int)id))return p.MainModule.FileName.IndexOf(@"\steamapps\common\",StringComparison.OrdinalIgnoreCase)>=0;}catch{return false;}
@@ -171,12 +172,16 @@ namespace GameSwitch {
         void WatchGameWindows(){
             if(busy||!cfg.FocusGames)return;
             try{
-                if(tv==null||Screen.AllScreens.Length!=1||!Displays.Capture().SameTargets(tv)){gameWatch=false;knownGameWindows.Clear();return;}
+                var active=Displays.Capture();
+                if(tv==null||!active.Targets.Contains(tv.Targets[0])||!PrimaryMatches(active,tv.Targets[0])){gameWatch=false;knownGameWindows.Clear();retryGame=IntPtr.Zero;return;}
+                if(quickMenu!=null&&!quickMenu.IsDisposed)return;
                 var windows=new List<IntPtr>();EnumWindows((h,l)=>{if((IsWindowVisible(h)||IsIconic(h))&&!String.IsNullOrEmpty(WindowTitle(h))&&!SteamWindow(h)){try{uint id;GetWindowThreadProcessId(h,out id);using(var p=Process.GetProcessById((int)id)){var path=p.MainModule.FileName;if(path.IndexOf(@"\steamapps\common\",StringComparison.OrdinalIgnoreCase)>=0)windows.Add(h);}}catch{}}return true;},IntPtr.Zero);
                 knownGameWindows.RemoveWhere(h=>!windows.Contains(h));
-                var foreground=GetForegroundWindow();bool canFocus=SteamWindow(foreground)||foreground==Handle||foreground==IntPtr.Zero;
+                var foreground=GetForegroundWindow();
+                if(retryGame!=IntPtr.Zero){var h=retryGame;retryGame=IntPtr.Zero;if(DateTime.UtcNow<=retryUntil&&windows.Contains(h)&&SteamWindow(foreground)){if(IsIconic(h))ShowWindowAsync(h,9);SetForegroundWindow(h);Store.Log("One retry of game focus: "+WindowTitle(h));}}
+                bool canFocus=SteamWindow(foreground)||foreground==Handle||foreground==IntPtr.Zero;
                 foreach(var h in windows){if(knownGameWindows.Contains(h))continue;if(!gameWatch&&!canFocus){knownGameWindows.Add(h);continue;}if(!canFocus&&foreground!=h){knownGameWindows.Add(h);continue;}
-                    knownGameWindows.Add(h);if(IsIconic(h))ShowWindowAsync(h,9);if(foreground!=h)SetForegroundWindow(h);Store.Log("Game window focus requested: "+WindowTitle(h));}
+                    knownGameWindows.Add(h);if(IsIconic(h))ShowWindowAsync(h,9);if(foreground!=h){SetForegroundWindow(h);retryGame=h;retryUntil=DateTime.UtcNow.AddSeconds(5);}Store.Log("Game window focus requested: "+WindowTitle(h));}
                 gameWatch=true;
             }catch(Exception e){Store.Log("Game focus: "+e.Message);}
         }

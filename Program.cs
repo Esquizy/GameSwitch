@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -36,7 +37,8 @@ namespace GameSwitch {
         public int ToastPosition {get;set;}
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
-        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076, 0x00030077, 0x00030075, 0x00030074 }; }
+        public List<CustomScreenProfile> CustomProfiles {get;set;}
+        public Config() { CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -71,7 +73,10 @@ namespace GameSwitch {
             var oldOutputs=c.Outputs;c.Outputs=new string[4];if(oldOutputs!=null)Array.Copy(oldOutputs,c.Outputs,Math.Min(4,oldOutputs.Length));
             var oldMics=c.Microphones;c.Microphones=new[]{"auto","auto","auto","auto"};if(oldMics!=null)Array.Copy(oldMics,c.Microphones,Math.Min(4,oldMics.Length));
             for(int i=0;i<4;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";
-            if(c.Keys.Take(7).Contains(c.Keys[7])){for(int key=0x70;key<=0x87;key++){int v=0x00030000|key;if(!c.Keys.Take(7).Contains(v)){c.Keys[7]=v;break;}}}
+            if(c.Keys[7]!=0&&c.Keys.Take(7).Contains(c.Keys[7])){for(int key=0x70;key<=0x87;key++){int v=0x00030000|key;if(!c.Keys.Take(7).Contains(v)){c.Keys[7]=v;break;}}}
+            if(c.Keys[5]==0)c.Keys[5]=defaults.Keys[5];
+            if(c.CustomProfiles==null)c.CustomProfiles=new List<CustomScreenProfile>();
+            c.CustomProfiles=c.CustomProfiles.Where(x=>x!=null&&!String.IsNullOrEmpty(x.Name)).Take(16).ToList();
             c.ToastSeconds=Math.Max(2,Math.Min(15,c.ToastSeconds<=0?5:c.ToastSeconds));c.ToastPosition=Math.Max(0,Math.Min(8,c.ToastPosition));
             if(c.TvHz<-1||c.TvHz>1000)c.TvHz=0;if(c.TvWidth<0||c.TvHeight<0||c.TvWidth>16384||c.TvHeight>16384||(c.TvWidth==0)!=(c.TvHeight==0)){c.TvWidth=0;c.TvHeight=0;}
             c.Delay=Math.Max(1,Math.Min(15,c.Delay));c.PadHoldMs=Math.Max(500,Math.Min(5000,((c.PadHoldMs<=0?2000:c.PadHoldMs)+250)/500*500));

@@ -23,6 +23,23 @@ namespace GameSwitch {
         public bool SameTargets(DisplayProfile other) {
             return other != null && Targets.SequenceEqual(other.Targets);
         }
+        // Compare semantic source geometry and refresh instead of raw CCD mode indices.
+        public bool SameDesktop(DisplayProfile other) {
+            if(!SameTargets(other)||Modes.Length==0||other.Modes.Length==0)return false;
+            foreach(string id in Targets){
+                int a=FindTarget(id),b=other.FindTarget(id);
+                int ma=BitConverter.ToInt32(Paths,a+12),mb=BitConverter.ToInt32(other.Paths,b+12);
+                if(ma<0||mb<0||ma>=Modes.Length/ModeSize||mb>=other.Modes.Length/ModeSize)return false;
+                ma*=ModeSize;mb*=ModeSize;
+                if(BitConverter.ToInt32(Modes,ma)!=1||BitConverter.ToInt32(other.Modes,mb)!=1)return false;
+                for(int off=16;off<=32;off+=4)if(BitConverter.ToInt32(Modes,ma+off)!=BitConverter.ToInt32(other.Modes,mb+off))return false;
+                uint an=BitConverter.ToUInt32(Paths,a+48),ad=BitConverter.ToUInt32(Paths,a+52),bn=BitConverter.ToUInt32(other.Paths,b+48),bd=BitConverter.ToUInt32(other.Paths,b+52);
+                if(ad==0||bd==0||Math.Abs((double)an/ad-(double)bn/bd)>0.1)return false;
+                if(BitConverter.ToInt32(Paths,a+40)!=BitConverter.ToInt32(other.Paths,b+40))return false;
+            }
+            return true;
+        }
+        int FindTarget(string id){for(int i=0;i<Count;i++)if(BitConverter.ToString(Paths,i*PathSize+20,12)==id)return i*PathSize;throw new InvalidOperationException("Экран не найден.");}
         public bool SharesTarget(DisplayProfile other) {
             return other != null && Targets.Intersect(other.Targets).Any();
         }

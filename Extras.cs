@@ -143,8 +143,8 @@ namespace GameSwitch {
         void Emergency(){if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();if(confirm!=null){emergencyQueued=true;confirm.DialogResult=DialogResult.Cancel;confirm.Close();}else if(busy)emergencyQueued=true;else BeginInvoke(new Action(()=>RunMode(0,true)));}
         void ShowQuickMenu(){
             if(busy)return;if(quickMenu!=null&&!quickMenu.IsDisposed){quickMenu.Close();return;}
-            var names=new[]{"Режим ПК","ТВ + наушники","ТВ + динамики","ПК + ТВ","Переключить звук","Микрофон: настройки","Steam Big Picture","Вывести игру на передний план","Аварийный возврат","Закрыть меню"};
-            quickMenu=new QuickMenu(names,i=>{if(i<4)RunMode(i,false);else if(i==4)ToggleAudio();else if(i==5){ShowWindow();EditProfileAudio(ActiveMode());}else if(i==6)TrySteam(true);else if(i==7)BringGameForward();else if(i==8)Emergency();});
+            var names=new[]{"Режим ПК","ТВ + наушники","ТВ + динамики","Переключить звук","Микрофон: настройки","Steam Big Picture","Вывести игру на передний план","Аварийный возврат","Закрыть меню"};
+            quickMenu=new QuickMenu(names,i=>{if(i<3)RunMode(i,false);else if(i==3)ToggleAudio();else if(i==4){ShowWindow();EditProfileAudio(ActiveMode());}else if(i==5)TrySteam(true);else if(i==6)BringGameForward();else if(i==7)Emergency();});
             if(controllers!=null)controllers.ResetMenu();quickMenu.FormClosed+=(s,e)=>{quickMenu=null;if(controllers!=null)controllers.Reset();};quickMenu.Show();quickMenu.Activate();
         }
         int ActiveMode(){try{var p=Displays.Capture();return p.SameTargets(combined)?3:p.SameTargets(tv)?cfg.LastTvMode:0;}catch{return 0;}}
@@ -177,6 +177,7 @@ namespace GameSwitch {
         }
         void AddProfileTools(){
             Section("Профили и журнал","Экспорт переносит настройки и названия устройств. Импорт повторно проверяет экраны и аудио.");
+            AddCustomProfiles();
             var ex=Theme.Button("Экспорт профилей");ex.Width=235;ex.Click+=(s,e)=>ExportProfiles();settingsFlow.Controls.Add(ex);
             var im=Theme.Button("Импорт профилей");im.Width=235;im.Click+=(s,e)=>ImportProfiles();settingsFlow.Controls.Add(im);
             var log=Theme.Button("Журнал переключений");log.Width=235;log.Click+=(s,e)=>{try{string path=Path.Combine(Store.Root,"GameSwitch.log");if(File.Exists(path))Launch(path);else Report("Журнал пока пуст.");}catch(Exception err){Report(err.Message,true);}};settingsFlow.Controls.Add(log);
@@ -199,7 +200,7 @@ namespace GameSwitch {
         void ImportProfiles(){
             if(busy)return;try{using(var dialog=new OpenFileDialog{Filter="GameSwitch (*.gsbackup)|*.gsbackup"}){if(dialog.ShowDialog(this)!=DialogResult.OK)return;if(new FileInfo(dialog.FileName).Length>1024*1024)throw new InvalidDataException("Слишком большой файл.");
                 var data=new JavaScriptSerializer().Deserialize<ProfileBackup>(File.ReadAllText(dialog.FileName));if(data==null||data.Format!=1||data.Settings==null)throw new InvalidDataException("Неверный формат.");
-                var next=data.Settings;Store.Normalize(next);if(next.Keys.Distinct().Count()!=8||next.Keys.Any(k=>(k&65535)==0||(k>>16)>15))throw new InvalidDataException("Некорректные хоткеи.");
+                var next=data.Settings;Store.Normalize(next);next.CustomProfiles=cfg.CustomProfiles;if(next.CustomProfiles.Any(x=>x.Key!=0&&next.Keys.Contains(x.Key)))throw new InvalidDataException("Хоткей импорта занят пользовательским профилем.");if(next.Keys.Where(k=>k!=0).Distinct().Count()!=next.Keys.Count(k=>k!=0)||next.Keys.Any(k=>k!=0&&((k&65535)==0||(k>>16)>15)))throw new InvalidDataException("Некорректные хоткеи.");
                 var screens=Discovery.Detect();var p=Resolve(data.PcScreens,screens);var t=Resolve(data.TvScreens,screens);
                 bool resolved=p!=null&&t!=null&&t.Count==1&&!p.Intersect(t).Any();
                 var outputs=Audio.List();var inputs=Audio.List(1);next.Headphones=Remap(next.Headphones,outputs,data.AudioNames);next.TvAudio=Remap(next.TvAudio,outputs,data.AudioNames);
