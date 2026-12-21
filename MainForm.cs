@@ -427,7 +427,9 @@ namespace GameSwitch {
             busy=true;UpdateButtons();
             DisplayProfile before=null;string beforeAudio=null;
             bool attempted=false, hasPending=false;
+            Exception failure=null;
             try{
+              try{
                 var target=mode==0?pc:tv;
                 before=await Task.Run(()=>Displays.Capture());try{beforeAudio=Audio.Default().Id;}catch{}
                 bool same=before.SameTargets(target)&&!emergency;
@@ -466,7 +468,9 @@ namespace GameSwitch {
                 }
                 if(warnings.Count>0)Report("Дисплеи готовы. "+String.Join(" | ",warnings),true);
                 else Report(mode==0?"Режим ПК активирован.":mode==1?"ТВ и наушники активированы.":"ТВ и динамики активированы.");
-            }catch(Exception ex){
+            }catch(Exception ex){ failure=ex; }
+              if(failure!=null){
+                Exception ex=failure;
                 Store.Log(ex.ToString());
                 if(confirm!=null){confirm.Dispose();confirm=null;}
                 if(attempted && hasPending && before!=null){
@@ -476,8 +480,9 @@ namespace GameSwitch {
                         File.Delete(Store.Pending);
                         if(!String.IsNullOrEmpty(beforeAudio))try{await Task.Run(()=>Audio.Set(beforeAudio));}catch(Exception ae){Store.Log(ae.Message);}
                         Report("Предыдущая конфигурация восстановлена. "+(ex is OperationCanceledException?"":ex.Message),!(ex is OperationCanceledException));
-                    }catch(Exception rollback){Report("Возврат не удался: "+rollback.Message+". Ctrl + Alt + F8 или Restore-PC.cmd.",true);}
+                    }catch(Exception rollback){Report("Возврат не удался: "+rollback.Message+". Ctrl + Alt + F8 или GameSwitch.exe --restore-pc.",true);}
                 }else{Report(ex.Message,true);}
+              }
             }finally{
                 busy=false;RefreshState();
                 if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}
