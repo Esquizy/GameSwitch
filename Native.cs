@@ -108,7 +108,7 @@ namespace GameSwitch {
     }
 
     internal sealed class AudioDevice {
-        public string Id, Name;
+        public string Id, Name, Container;
         public uint State;
         public int FormFactor=-1;
         public bool IsHdmi { get { return FormFactor==9 || Name.IndexOf("HDMI",StringComparison.OrdinalIgnoreCase)>=0 || Name.IndexOf("Display Audio",StringComparison.OrdinalIgnoreCase)>=0 || Name.IndexOf("NVIDIA High Definition Audio",StringComparison.OrdinalIgnoreCase)>=0; } }
@@ -170,7 +170,7 @@ namespace GameSwitch {
         static IMMDeviceEnumerator Enumerator() { return (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(EnumeratorClass)); }
         static AudioDevice Read(IMMDevice device) {
             string id; uint state; Check(device.GetId(out id)); Check(device.GetState(out state));
-            string name = id; int form=-1; IPropertyStore props = null;
+            string name = id, container=null; int form=-1; IPropertyStore props = null;
             try {
                 Check(device.OpenPropertyStore(0, out props));
                 var key = new PropertyKey { Format = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 14 };
@@ -179,13 +179,15 @@ namespace GameSwitch {
                 finally { PropVariantClear(ref pv); }
                 var fkey=new PropertyKey{Format=new Guid("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"),Id=0};
                 if(props.GetValue(ref fkey,out pv)==0){try{if(pv.Type==19)form=(int)pv.Value.ToInt64();}finally{PropVariantClear(ref pv);}}
+                var ckey=new PropertyKey{Format=new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"),Id=2};
+                if(props.GetValue(ref ckey,out pv)==0){try{if(pv.Type==72&&pv.Value!=IntPtr.Zero)container=((Guid)Marshal.PtrToStructure(pv.Value,typeof(Guid))).ToString();}finally{PropVariantClear(ref pv);}}
             } catch { } finally { Release(props); }
-            return new AudioDevice { Id = id, Name = name, State = state, FormFactor=form };
+            return new AudioDevice { Id = id, Name = name, State = state, FormFactor=form, Container=container };
         }
-        public static List<AudioDevice> List() {
+        public static List<AudioDevice> List(int flow=0) {
             var result = new List<AudioDevice>(); IMMDeviceEnumerator e = null; IMMDeviceCollection c = null;
             try {
-                e = Enumerator(); Check(e.EnumAudioEndpoints(0, 0xF, out c));
+                e = Enumerator(); Check(e.EnumAudioEndpoints(flow, 0xF, out c));
                 uint count; Check(c.GetCount(out count));
                 for (uint i = 0; i < count; i++) {
                     IMMDevice d = null;
@@ -194,12 +196,14 @@ namespace GameSwitch {
             } finally { Release(c); Release(e); }
             return result.OrderByDescending(x => x.State == 1).ThenBy(x => x.Name).ToList();
         }
-        public static AudioDevice Default() {
+        public static AudioDevice Default(int flow=0,int role=1) {
             IMMDeviceEnumerator e = null; IMMDevice d = null;
-            try { e = Enumerator(); Check(e.GetDefaultAudioEndpoint(0, 1, out d)); return Read(d); }
+            try { e = Enumerator(); Check(e.GetDefaultAudioEndpoint(flow, role, out d)); return Read(d); }
             finally { Release(d); Release(e); }
         }
-        public static void Set(string id) {
+        public static void Set(string id) { SetEndpoint(id,0); }
+        public static void SetInput(string id) { SetEndpoint(id,1); }
+        static void SetEndpoint(string id,int flow) {
             if (String.IsNullOrWhiteSpace(id)) throw new InvalidOperationException("Выберите устройство звука в настройках.");
             Exception last = null;
             for (int tries = 0; tries < 12; ++tries) {
@@ -211,7 +215,8 @@ namespace GameSwitch {
                     policy = (IPolicyConfig)Activator.CreateInstance(Type.GetTypeFromCLSID(PolicyClass));
                     // Console and multimedia; communication stays untouched to preserve voice chat routing.
                     Check(policy.SetDefaultEndpoint(id, 0)); Check(policy.SetDefaultEndpoint(id, 1));
-                    if (Default().Id == id) return;
+                    if(flow==1)Check(policy.SetDefaultEndpoint(id, 2));
+                    if (Default(flow).Id == id && (flow==0||Default(flow,2).Id==id)) return;
                     last = new InvalidOperationException("Windows не подтвердила смену звука.");
                 } catch (Exception ex) { last = ex; }
                 finally { Release(policy); Release(d); Release(e); }

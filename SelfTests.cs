@@ -28,9 +28,18 @@ namespace GameSwitch {
                 Assert(AudioHints.Guess(list,"hp","Yandex TV","hp")==hp,"headphone proposal");
                 Assert(AudioHints.Guess(list,"tv","Yandex TV",null)==tv,"TV audio proposal");
                 Assert(AudioHints.Filter(list,"tv","Yandex TV",null,false).Count==1,"unused output hidden");
-                var cfg=new Config();cfg.Pads[4]=new PadBinding{Device="XINPUT",Mask="300",Label="LB + RB"};
+                var h=new AudioDevice{Id="headset",Name="Headphones (Flydigi Test)",State=1,Container="head"};
+                var m=new AudioDevice{Id="mic",Name="Microphone (Flydigi Test)",State=1,Container="head"};
+                var webcam=new AudioDevice{Id="cam",Name="Webcam",State=1};
+                Assert(AudioHints.GuessMic(new List<AudioDevice>{m,webcam},h,"cam")==m,"headset microphone prior to current webcam");
+                m.Container=null;h.Container=null;
+                Assert(AudioHints.GuessMic(new List<AudioDevice>{m,webcam},h,"cam")==m,"headset family mic matching");
+                Assert(AudioHints.GuessMic(new List<AudioDevice>{m,webcam},null,null)==null,"ambiguous microphone not guessed");
+                Assert(ControllerInput.DescribeBinding("HID:054C:0CE6",0x12).Contains("Крестик")&&ControllerInput.DescribeBinding("HID:054C:0CE6",0x12).Contains("L1"),"DualSense labels");
+                var cfg=new Config();cfg.PadHoldMs=3500;cfg.Microphones[2]="keep";cfg.Pads[4]=new PadBinding{Device="XINPUT",Mask="300",Label="LB + RB"};
                 var ser=new JavaScriptSerializer();var roundtrip=ser.Deserialize<Config>(ser.Serialize(cfg));
-                Assert(roundtrip.Pads[4].Buttons==0x300&&roundtrip.Keys.Length==5,"gamepad configuration roundtrip");
+                Assert(roundtrip.Pads[4].Buttons==0x300&&roundtrip.Keys.Length==5&&roundtrip.PadHoldMs==3500&&roundtrip.Microphones[2]=="keep","gamepad configuration roundtrip");
+                Assert(new Config().PadHoldMs==2000&&new Config().Microphones.All(x=>x=="auto"),"new default settings");
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}

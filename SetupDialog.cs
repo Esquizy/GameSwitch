@@ -37,6 +37,35 @@ namespace GameSwitch {
             if(hp.Count==1)return hp[0];if(hp.Count>1)return null;
             active=candidates.FirstOrDefault(x=>x.Id==current);return active??(candidates.Count==1?candidates[0]:null);
         }
+        static string DeviceFamily(string name){
+            int a=(name??"").IndexOf('('),b=(name??"").LastIndexOf(')');
+            return a>=0&&b>a?Normal(name.Substring(a+1,b-a-1)):"";
+        }
+        public static AudioDevice GuessMic(List<AudioDevice> sources,AudioDevice headset,string current){
+            var active=sources.Where(x=>x.State==1&&!Noise(x)).ToList();
+            if(headset!=null){
+                string family=DeviceFamily(headset.Name);
+                var matched=active.Where(x=>(!String.IsNullOrEmpty(headset.Container)&&headset.Container!=Guid.Empty.ToString()&&x.Container==headset.Container)
+                    ||(family.Length>=4&&family==DeviceFamily(x.Name))).ToList();
+                if(matched.Count==1)return matched[0];
+                if(matched.Count>1){var chosen=matched.FirstOrDefault(x=>x.Id==current);if(chosen!=null)return chosen;return null;}
+            }
+            var headsets=active.Where(x=>x.IsHeadphones||x.FormFactor==5).ToList();
+            var preferred=headsets.FirstOrDefault(x=>x.Id==current);
+            if(preferred!=null)return preferred;
+            if(headsets.Count==1)return headsets[0];
+            if(headsets.Count>1)return null;
+            return active.Count==1?active[0]:active.FirstOrDefault(x=>x.Id==current);
+        }
+        public static void FillMic(ComboBox combo,List<AudioDevice> devices,string selected,AudioDevice suggested,bool all){
+            combo.Items.Clear();
+            combo.Items.Add(new AudioDevice{Id="auto",Name="Авто"+(suggested==null?" (без уверенного выбора)":" — "+suggested.Name),State=1});
+            combo.Items.Add(new AudioDevice{Id="keep",Name="Не менять микрофон",State=1});
+            foreach(var d in devices.Where(x=>all||x.Id==selected||(x.State==1&&!Noise(x))))combo.Items.Add(d);
+            for(int i=0;i<combo.Items.Count;i++)if(((AudioDevice)combo.Items[i]).Id==selected){combo.SelectedIndex=i;return;}
+            if(!String.IsNullOrEmpty(selected)&&selected!="auto"&&selected!="keep"){combo.Items.Add(new AudioDevice{Id=selected,Name="Сохранённый микрофон (не найден)",State=0});combo.SelectedIndex=combo.Items.Count-1;}
+            else combo.SelectedIndex=0;
+        }
         public static string Id(ComboBox c){var a=c.SelectedItem as AudioDevice;return a==null?null:a.Id;}
         public static void Fill(ComboBox combo,List<AudioDevice> devices,string role,string tv,string selected,string current,bool all){
             combo.Items.Clear();foreach(var a in Filter(devices,role,tv,selected,all))combo.Items.Add(a);
@@ -68,8 +97,8 @@ namespace GameSwitch {
             body.Controls.Add(monitors);
             body.Controls.Add(Theme.Label("Звук в наушниках / на ПК",13,true));hp=Combo();body.Controls.Add(hp);
             body.Controls.Add(Theme.Label("Звук на телевизоре",13,true));ta=Combo();body.Controls.Add(ta);
-            all=new CheckBox{Text="Показать все аудиоустройства (включая отключённые)",AutoSize=true,ForeColor=Theme.Sub,BackColor=Theme.Bg};body.Controls.Add(all);
-            var note=Theme.Label("Если HDMI-звук пока недоступен, его можно выбрать после включения ТВ.",9,false,Theme.Sub);note.AutoSize=false;note.Width=620;note.Height=32;body.Controls.Add(note);
+            all=new ToggleCheck("Показать все аудиоустройства (включая отключённые)",false);all.Width=620;body.Controls.Add(all);
+            var note=Theme.Label("Микрофон гарнитуры будет предложен автоматически. Если HDMI-звук недоступен, настройте его после включения ТВ.",9,false,Theme.Sub);note.AutoSize=false;note.Width=620;note.Height=44;body.Controls.Add(note);
             var actions=new FlowLayoutPanel{Width=620,Height=48,Margin=new Padding(0,8,0,0)};
             var ok=Theme.Button("Сохранить и продолжить",true);ok.Width=250;ok.Click+=(s,e)=>{if(Tv==null||Monitors.Count==0){MessageBox.Show(this,"Выберите телевизор и хотя бы один монитор.","GameSwitch");return;}if(Headphones!=null&&Headphones==TvAudio){MessageBox.Show(this,"Выберите разные устройства звука.","GameSwitch");return;}DialogResult=DialogResult.OK;Close();};actions.Controls.Add(ok);
             var cancel=Theme.Button("Отмена");cancel.Width=120;cancel.DialogResult=DialogResult.Cancel;actions.Controls.Add(cancel);CancelButton=cancel;body.Controls.Add(actions);

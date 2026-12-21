@@ -43,7 +43,8 @@ namespace GameSwitch {
     }
 
     internal sealed class ModeCard : Button {
-        public string Title, Caption, Hotkey, Kind;
+        public string Title, Caption, Hotkey, PadHotkey, Details, AudioText, MicText, Kind;
+        public string StateText;
         public bool Active, Ready;
         bool hover;
         public ModeCard(string title,string caption,string kind) {
@@ -67,31 +68,47 @@ namespace GameSwitch {
             using(var pen=new Pen(Active?Theme.Good:Focused?Theme.Accent:Theme.Edge,Active?1.7f:1f)) {
                 g.FillPath(brush,path);g.DrawPath(pen,path);
             }
-            int unit=Math.Max(36,Math.Min(46,h-26)), ix=15,iy=(h-unit)/2;
-            using(var q=Theme.Rounded(new Rectangle(ix,iy,unit,unit),10))
+            int unit=36, ix=14,iy=12, titleX=ix+unit+10;
+            using(var q=Theme.Rounded(new Rectangle(ix,iy,unit,unit),9))
             using(var b=new SolidBrush(Active?Color.FromArgb(42,72,65):Color.FromArgb(42,48,70))) g.FillPath(b,q);
             using(var pen=new Pen(Active?Theme.Good:Theme.Accent,2.1f)) {
                 pen.StartCap=LineCap.Round;pen.EndCap=LineCap.Round;
-                int x=ix+9,y=iy+11,sz=unit-18;
-                g.DrawRectangle(pen,x,y,sz,sz*2/3);
-                if(Kind=="pc") { g.DrawLine(pen,x+sz/2,y+sz*2/3,x+sz/2,y+sz*2/3+5); g.DrawLine(pen,x+sz/4,y+sz*2/3+5,x+sz*3/4,y+sz*2/3+5); }
-                else { g.DrawLine(pen,x+4,y+sz*2/3,x+2,y+sz*2/3+4);g.DrawLine(pen,x+sz-4,y+sz*2/3,x+sz-2,y+sz*2/3+4); }
+                int x=ix+7,y=iy+9,sz=unit-14;
+                if(Kind=="switch"){
+                    g.DrawLine(pen,x,y+5,x+sz,y+5);g.DrawLine(pen,x+sz,y+5,x+sz-5,y);
+                    g.DrawLine(pen,x+sz,y+16,x,y+16);g.DrawLine(pen,x,y+16,x+5,y+21);
+                }else{
+                    g.DrawRectangle(pen,x,y,sz,sz*2/3);
+                    g.DrawLine(pen,x+sz/2,y+sz*2/3,x+sz/2,y+sz*2/3+5);
+                    g.DrawLine(pen,x+sz/4,y+sz*2/3+5,x+sz*3/4,y+sz*2/3+5);
+                }
             }
-            int tx=ix+unit+14, right=Math.Max(112, w/4), middle=Math.Max(20,w-tx-right);
-            using(var f=Theme.Font(13,true)) using(var s=Theme.Font(9.5f)) using(var k=Theme.Font(9,true)) {
-                TextRenderer.DrawText(g,Title,f,new Rectangle(tx,h/2-24,middle,26),Theme.Ink,TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g,Caption,s,new Rectangle(tx,h/2+2,middle,21),Theme.Sub,TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g,Active?"АКТИВЕН":Ready?"ПРОФИЛЬ ГОТОВ":"НЕ НАСТРОЕН",k,new Rectangle(w-right-12,h/2-23,right,21),Active?Theme.Good:Ready?Theme.Sub:Theme.Warn,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g,Hotkey??"",s,new Rectangle(w-right-12,h/2+1,right,22),Theme.Accent,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+            var flags=TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine;
+            using(var f=Theme.Font(13,true)) using(var sm=Theme.Font(9.5f)) using(var k=Theme.Font(9,true)) {
+                int stateWidth=Math.Min(116,w/3);
+                TextRenderer.DrawText(g,Title,f,new Rectangle(titleX,11,Math.Max(20,w-titleX-12),25),Theme.Ink,flags);
+                TextRenderer.DrawText(g,StateText??(Active?"АКТИВЕН":Ready?"ГОТОВ":"ПРОВЕРИТЬ"),k,new Rectangle(w-stateWidth-12,36,stateWidth,20),Active?Theme.Good:Ready?Theme.Sub:Theme.Warn,flags|TextFormatFlags.Right);
+                TextRenderer.DrawText(g,Caption,sm,new Rectangle(titleX,35,Math.Max(20,w-titleX-stateWidth-15),18),Theme.Sub,flags);
+                int y=59, line=20;
+                if(h>=185)line=Math.Min(38,Math.Max(24,(h-113)/3));
+                string[] info={Details,AudioText,MicText};
+                foreach(string value in info){if(!String.IsNullOrEmpty(value)){if(y+line>h-46)break;TextRenderer.DrawText(g,value,sm,new Rectangle(ix,y,w-ix-13,line),Theme.Ink,flags);y+=line;}}
+                int bottom=Math.Max(y+2,h-48);
+                if(bottom+20<=h)TextRenderer.DrawText(g,"Клавиатура  ·  "+(Hotkey??"—"),sm,new Rectangle(ix,bottom,w-ix-14,21),Theme.Accent,flags);
+                if(bottom+41<=h)TextRenderer.DrawText(g,"Геймпад  ·  "+(PadHotkey??"Не назначено"),sm,new Rectangle(ix,bottom+20,w-ix-14,21),Theme.Accent,flags);
             }
+
         }
     }
 
-    internal sealed class KeyField : TextBox {
+    internal sealed class KeyField : Button {
         public int Value;
         public KeyField(int value) {
-            ReadOnly=true; BackColor=Theme.Panel; ForeColor=Theme.Ink; BorderStyle=BorderStyle.FixedSingle;
-            Font=Theme.Font(10); Width=228; Value=value; Text=Format(value); TabStop=true;
+            BackColor=Theme.Panel; ForeColor=Theme.Ink; FlatStyle=FlatStyle.Flat; UseVisualStyleBackColor=false;
+            FlatAppearance.BorderColor=Theme.Edge;FlatAppearance.MouseOverBackColor=Color.FromArgb(39,46,60);
+            Font=Theme.Font(10,true); Width=430;Height=37;Margin=new Padding(0,0,8,6); Cursor=Cursors.Hand;Value=value; Text=Format(value); TabStop=true;
+            GotFocus+=(s,e)=>{FlatAppearance.BorderColor=Theme.Accent;Text=Format(Value)+"  ·  нажмите клавиши";};
+            LostFocus+=(s,e)=>{FlatAppearance.BorderColor=Theme.Edge;Text=Format(Value);};
         }
         public static string Format(int value) {
             int m=value>>16; var parts=new List<string>();
@@ -111,6 +128,39 @@ namespace GameSwitch {
             if ((keyData & Keys.KeyCode)==Keys.Tab) return base.ProcessCmdKey(ref msg,keyData);
             OnKeyDown(new KeyEventArgs(keyData)); return true;
         }
+    }
+
+    internal sealed class ToggleCheck : CheckBox {
+        public ToggleCheck(string caption,bool value){
+            Text=caption;Checked=value;AutoSize=false;Width=720;Height=34;Margin=new Padding(0,2,0,4);
+            ForeColor=Theme.Ink;BackColor=Theme.Bg;Font=Theme.Font(10);Cursor=Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
+            CheckedChanged+=(s,e)=>Invalidate();GotFocus+=(s,e)=>Invalidate();LostFocus+=(s,e)=>Invalidate();
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;g.Clear(Theme.Bg);g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var path=Theme.Rounded(new Rectangle(1,6,42,22),11))
+            using(var brush=new SolidBrush(Checked?Theme.Accent:Theme.Panel))
+            using(var edge=new Pen(Focused?Theme.Accent:Theme.Edge)){g.FillPath(brush,path);g.DrawPath(edge,path);}
+            using(var b=new SolidBrush(Checked?Theme.Bg:Theme.Sub))g.FillEllipse(b,Checked?23:5,10,14,14);
+            TextRenderer.DrawText(g,Text,Font,new Rectangle(53,0,Math.Max(10,Width-55),Height),Theme.Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        }
+    }
+
+    internal sealed class ScrollTrack : Control {
+        int value,maximum,page=1,grab=-1;
+        public event Action<int> Scrolled;
+        public int Value{get{return value;}}
+        public ScrollTrack(){Width=15;Dock=DockStyle.Right;Cursor=Cursors.Hand;TabStop=false;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);}
+        public void SetRange(int content,int viewport){page=Math.Max(1,viewport);maximum=Math.Max(0,content-page);SetValue(value);Invalidate();}
+        public void SetValue(int v){int next=Math.Max(0,Math.Min(maximum,v));if(next!=value){value=next;if(Scrolled!=null)Scrolled(value);}Invalidate();}
+        Rectangle Thumb(){int track=Math.Max(1,Height-6),h=Math.Max(28,(int)((long)track*page/(page+maximum)));h=Math.Min(h,track);int y=maximum==0?0:(int)((long)(track-h)*value/maximum);return new Rectangle(4,3+y,7,h);}
+        protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Theme.Bg);g.SmoothingMode=SmoothingMode.AntiAlias;if(maximum==0||Height<16)return;using(var p=Theme.Rounded(new Rectangle(4,3,7,Height-6),3))using(var b=new SolidBrush(Theme.Panel))g.FillPath(b,p);using(var p=Theme.Rounded(Thumb(),3))using(var b=new SolidBrush(Capture?Theme.Accent:Theme.Edge))g.FillPath(b,p);}
+        protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(maximum==0||e.Button!=MouseButtons.Left)return;var t=Thumb();if(e.Y<t.Top||e.Y>=t.Bottom){SetValue(value+(e.Y<t.Top?-page:page));t=Thumb();}grab=Math.Max(0,Math.Min(t.Height-1,e.Y-t.Top));Capture=true;}
+        protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(grab<0||!Capture)return;var t=Thumb();int room=Math.Max(1,Height-6-t.Height);SetValue((int)((long)(e.Y-grab-3)*maximum/room));}
+        protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);grab=-1;Capture=false;Invalidate();}
+        protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture)grab=-1;Invalidate();}
+        protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);SetValue(value-e.Delta/120*72);}
     }
 
     internal sealed class ConfirmDisplay : Form {
@@ -139,9 +189,9 @@ namespace GameSwitch {
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
         Config cfg; DisplayProfile pc,tv;
-        ModeCard[] cards; Label status,current,sub,pcInfo,tvInfo;
+        ModeCard[] cards; Label status,current,sub,pcInfo,tvInfo; ToolTip cardTips;
         Panel pageHost; Panel home,settings; Button homeNav,settingsNav;
-        ComboBox headphones,tvAudio; KeyField[] fields; CheckBox startup,steam,trayCheck,updateCheck,showAudio,padEnabled; Label updateInfo; Button updateButton; NumericUpDown delay;
+        ComboBox headphones,tvAudio,padHold; ComboBox[] microphones; KeyField[] fields; CheckBox startup,steam,trayCheck,updateCheck,showAudio,padEnabled; Label updateInfo; Button updateButton; NumericUpDown delay;
         NotifyIcon tray; System.Windows.Forms.Timer refresh;
         bool busy,exit,session,emergencyQueued,startHidden,hotkeysReady;
         ConfirmDisplay confirm;
@@ -152,7 +202,7 @@ namespace GameSwitch {
             startHidden=hidden; cfg=Store.Load();
             try { pc=DisplayProfile.Load(Store.Pc);tv=DisplayProfile.Load(Store.Tv); } catch(Exception ex){Store.Log(ex.ToString());lastStatus="Ошибка чтения профиля: "+ex.Message;}
             Text="GameSwitch · DEV"; Font=Theme.Font(10); BackColor=Theme.Bg; ForeColor=Theme.Ink;
-            StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(860,690); MinimumSize=new Size(700,600);
+            StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(1000,790); MinimumSize=new Size(850,760);
             AutoScaleMode=AutoScaleMode.Font; Icon=Theme.MakeIcon();
             CreateLayout(); MakeTray();
             controllers=new ControllerInput(Handle);padTimer=new System.Windows.Forms.Timer{Interval=50};padTimer.Tick+=(s,e)=>PollPads();padTimer.Start();
@@ -174,7 +224,7 @@ namespace GameSwitch {
                 }catch(Exception ex){Report(ex.Message,true);}
             };
             FormClosing+=(s,e)=>{if(!exit&&cfg.Tray&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;padLearn=-1;UpdatePadButtons();Hide();}else if(busy&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;}};
-            FormClosed+=(s,e)=>{refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();};
+            FormClosed+=(s,e)=>{refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
             Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
             refresh=new System.Windows.Forms.Timer{Interval=3000};refresh.Tick+=(s,e)=>{if(Visible&&!busy)RefreshState();if(cfg.AutoUpdate&&!busy&&!checkingUpdate&&DateTime.UtcNow>=nextUpdate){nextUpdate=DateTime.UtcNow.AddHours(6);CheckUpdates(false);}};refresh.Start();
         }
@@ -242,20 +292,26 @@ namespace GameSwitch {
         }
         void BuildHome(){
             home=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
-            var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute,77));
-            for(int i=0;i<3;i++)table.RowStyles.Add(new RowStyle(SizeType.Percent,33.333f));
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute,58));
+            var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute,69));
+            table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute,47));
             var state=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0)};
-            current=Theme.Label("Текущая конфигурация",17,true);sub=Theme.Label("Проверка устройств…",10,false,Theme.Sub);state.Controls.Add(current);state.Controls.Add(sub);table.Controls.Add(state,0,0);
-            cards=new[]{new ModeCard("Режим ПК","Мониторы • наушники","pc"),new ModeCard("ТВ + наушники","Только телевизор • Steam Big Picture","tv"),new ModeCard("ТВ + динамики","Только телевизор • HDMI • Steam Big Picture","tv")};
-            for(int i=0;i<3;i++){int index=i;cards[i].Click+=(s,e)=>RunMode(index,false);table.Controls.Add(cards[i],0,i+1);}
+            current=Theme.Label("Текущая конфигурация",17,true);sub=Theme.Label("Проверка устройств…",10,false,Theme.Sub);state.Controls.Add(current);sub.AutoSize=false;sub.Height=24;sub.AutoEllipsis=true;state.Controls.Add(sub);state.Resize+=(s,e)=>sub.Width=Math.Max(100,state.ClientSize.Width);table.Controls.Add(state,0,0);
+            var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=2,Margin=new Padding(0)};
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent,50));grid.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+            cardTips=new ToolTip{AutoPopDelay=12000,InitialDelay=450,ReshowDelay=150};
+            cards=new[]{new ModeCard("Режим ПК","Мониторы и наушники","pc"),new ModeCard("ТВ + наушники","Телевизор и гарнитура","tv"),new ModeCard("ТВ + динамики","Телевизор и HDMI-звук","tv"),new ModeCard("Быстрое переключение","ПК ↔ последний ТВ-режим","switch")};
+            for(int i=0;i<4;i++){int index=i;cards[i].Margin=new Padding(i%2==0?0:5,0,i%2==0?5:0,9);cards[i].Click+=(s,e)=>{if(index==3)SmartSwitch();else RunMode(index,false);};grid.Controls.Add(cards[i],i%2,i/2);}
+            table.Controls.Add(grid,0,1);
             var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
             var sound=Theme.Button("Переключить звук");sound.Width=188;sound.Click+=(s,e)=>ToggleAudio();actions.Controls.Add(sound);
-            var smart=Theme.Button("Быстрое переключение",true);smart.Width=222;smart.Click+=(s,e)=>SmartSwitch();actions.Controls.Add(smart);
-            var setup=Theme.Button("Настроить устройства");setup.Width=185;setup.Click+=(s,e)=>QuickSetup();actions.Controls.Add(setup);
-            table.Controls.Add(actions,0,4);home.Controls.Add(table);pageHost.Controls.Add(home);
+            var setup=Theme.Button("Настроить устройства");setup.Width=205;setup.Click+=(s,e)=>QuickSetup();actions.Controls.Add(setup);
+            table.Controls.Add(actions,0,2);home.Controls.Add(table);pageHost.Controls.Add(home);
         }
+        Panel settingsViewport; ScrollTrack settingsScroll; bool resizingSettings;
+
         FlowLayoutPanel settingsFlow;
         void Section(string title,string description){
             var t=Theme.Label(title,15,true);t.Margin=new Padding(0,12,0,3);settingsFlow.Controls.Add(t);
@@ -267,12 +323,15 @@ namespace GameSwitch {
             row.Controls.Add(label);row.Controls.Add(control);settingsFlow.Controls.Add(row);return row;
         }
         ComboBox AudioCombo(){return new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=Theme.Font(10),Width=435,DropDownWidth=600};}
-        CheckBox Check(string text,bool value){return new CheckBox{Text=text,Checked=value,AutoSize=true,ForeColor=Theme.Ink,BackColor=Theme.Bg,Font=Theme.Font(10),Margin=new Padding(0,4,0,6)};}
+        CheckBox Check(string text,bool value){return new ToggleCheck(text,value);}
         void BuildSettings(){
-            settings=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg,AutoScroll=true};
-            settingsFlow=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(0,0,14,8)};
-            settings.Controls.Add(settingsFlow);pageHost.Controls.Add(settings);
-            settings.Resize+=(s,e)=>ResizeSettings();
+            settings=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
+            settingsScroll=new ScrollTrack();settingsViewport=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
+            settingsFlow=new FlowLayoutPanel{Location=new Point(0,0),AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(0,0,12,8)};
+            settingsViewport.Controls.Add(settingsFlow);settings.Controls.Add(settingsViewport);settings.Controls.Add(settingsScroll);pageHost.Controls.Add(settings);
+            settingsViewport.Resize+=(s,e)=>ResizeSettings();settingsFlow.SizeChanged+=(s,e)=>UpdateScrollRange();
+            settingsScroll.Scrolled+=v=>settingsFlow.Top=-v;
+            settingsViewport.MouseWheel+=(s,e)=>ScrollWheel(e);settingsFlow.MouseWheel+=(s,e)=>ScrollWheel(e);
             Section("1. Экраны","Найдём телевизор и мониторы автоматически. Подтвердите выбор или создайте ручные профили.");
             var automatic=Theme.Button("Найти экраны и настроить",true);automatic.Width=330;automatic.Click+=(s,e)=>QuickSetup();settingsFlow.Controls.Add(automatic);
             settingsFlow.Controls.Add(Theme.Label("Ручная настройка (при необходимости)",10,true,Theme.Sub));
@@ -283,16 +342,22 @@ namespace GameSwitch {
             var openWin=Theme.Button("Открыть настройки дисплеев");openWin.Width=290;openWin.Click+=(s,e)=>Launch("ms-settings:display");settingsFlow.Controls.Add(openWin);
             Section("2. Звук","Предлагаем подходящие устройства. Неактивные и виртуальные выходы скрыты по умолчанию.");
             headphones=AudioCombo();tvAudio=AudioCombo();Line("Наушники / ПК",headphones);Line("Динамики телевизора",tvAudio);
+            Section("Микрофон","Выбирается независимо от воспроизведения. Авто предпочитает микрофон выбранной гарнитуры.");
+            microphones=new[]{AudioCombo(),AudioCombo(),AudioCombo()};
+            Line("ПК",microphones[0]);Line("ТВ + наушники",microphones[1]);Line("ТВ + динамики",microphones[2]);
             showAudio=Check("Показать все аудиоустройства",false);showAudio.CheckedChanged+=(s,e)=>LoadAudio(false);settingsFlow.Controls.Add(showAudio);
             var reload=Theme.Button("Найти звук заново");reload.Width=230;reload.Click+=(s,e)=>{headphones.SelectedIndex=-1;tvAudio.SelectedIndex=-1;LoadAudio(true,true);};settingsFlow.Controls.Add(reload);
             Section("3. Клавиатура","Нажмите на поле и зажмите нужное сочетание клавиш.");
             fields=new KeyField[5];
             string[] names={"ПК","ТВ + наушники","ТВ + динамики","Смена звука","Быстрое переключение"};
             for(int i=0;i<5;i++){fields[i]=new KeyField(cfg.Keys[i]);fields[i].Enter+=(s,e)=>PauseOrdinaryHotkeys();fields[i].Leave+=(s,e)=>BeginInvoke(new Action(ResumeOrdinaryHotkeys));Line(names[i],fields[i]);}
-            Section("4. Геймпад","Xbox / XInput и PlayStation / HID. Назначьте кнопку или сочетание; удерживайте 1,25 секунды для переключения.");
+            Section("4. Геймпад","Xbox / XInput и PlayStation / HID. Нажмите и удерживайте сочетание; отпустите кнопки перед повтором.");
             padEnabled=Check("Разрешить хоткеи геймпада",cfg.PadEnabled);settingsFlow.Controls.Add(padEnabled);
             padEnabled.CheckedChanged+=(s,e)=>{cfg.PadEnabled=padEnabled.Checked;Store.Save(cfg);if(controllers!=null)controllers.Reset();};
             padStatus=Theme.Label("Подключите геймпад и нажмите любую кнопку.",10,false,Theme.Sub);padStatus.AutoSize=false;padStatus.Width=700;padStatus.Height=28;settingsFlow.Controls.Add(padStatus);
+            padHold=AudioCombo();padHold.Width=200;for(int ms=500;ms<=5000;ms+=500)padHold.Items.Add((ms/1000.0).ToString("0.#")+" с");padHold.SelectedIndex=cfg.PadHoldMs/500-1;
+            Line("Время удержания",padHold);
+            padHold.SelectedIndexChanged+=(s,e)=>{if(padHold.SelectedIndex<0)return;cfg.PadHoldMs=(padHold.SelectedIndex+1)*500;try{Store.Save(cfg);}catch(Exception ex){Report(ex.Message,true);}if(controllers!=null)controllers.Reset();UpdatePadButtons();};
             padButtons=new Button[5];
             for(int i=0;i<5;i++){int ix=i;var b=Theme.Button(PadCaption(i));b.Width=430;b.Click+=(s,e)=>BeginLearn(ix);padButtons[i]=b;Line(names[i],b);}
             var clearPads=Theme.Button("Очистить назначения геймпада");clearPads.Width=285;clearPads.Click+=(s,e)=>{if(MessageBox.Show(this,"Удалить все хоткеи геймпада?","GameSwitch",MessageBoxButtons.YesNo)==DialogResult.Yes){cfg.Pads=new PadBinding[5];Store.Save(cfg);padLearn=-1;UpdatePadButtons();if(controllers!=null)controllers.Reset();}};settingsFlow.Controls.Add(clearPads);
@@ -308,17 +373,32 @@ namespace GameSwitch {
             updateInfo=Theme.Label("Установлена версия "+VersionInfo.Display,10,false,Theme.Sub);settingsFlow.Controls.Add(updateInfo);
             updateButton=Theme.Button("Проверить обновления");updateButton.Width=270;updateButton.Click+=(s,e)=>CheckUpdates(true);settingsFlow.Controls.Add(updateButton);
             var log=Theme.Button("Открыть папку настроек и логов");log.Width=300;log.Click+=(s,e)=>{Directory.CreateDirectory(Store.Root);Launch(Store.Root);};settingsFlow.Controls.Add(log);
-            LoadAudio(false);UpdateProfileLabels();
+            LoadAudio(false);UpdateProfileLabels();BindScrollEvents(settingsFlow);ResizeSettings();
         }
-        void ResizeSettings(){
-            int width=Math.Max(360,settings.ClientSize.Width-30);
-            settingsFlow.MaximumSize=new Size(width+14,0);
-            foreach(Control c in settingsFlow.Controls){
-                var row=c as FlowLayoutPanel;
-                if(row!=null){row.Width=width;if(row.Controls.Count==2){int labelWidth=Math.Min(280,width/2);row.Controls[0].Width=labelWidth;row.Controls[1].Width=Math.Max(80,Math.Min((row.Controls[1] is ComboBox||row.Controls[1] is Button)?435:228,width-labelWidth-15));}}
-                var l=c as Label;if(l!=null&&!l.AutoSize)l.Width=width;
+        void ScrollWheel(MouseEventArgs e){settingsScroll.SetValue(settingsScroll.Value-e.Delta/120*72);if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;}
+        void BindScrollEvents(Control parent){
+            foreach(Control c in parent.Controls){
+                if(!(c is ComboBox)&&!(c is NumericUpDown))c.MouseWheel+=(s,e)=>ScrollWheel(e);
+                if(c.TabStop)c.Enter+=(s,e)=>{if(!settings.Visible)return;var pt=settingsFlow.PointToClient(c.PointToScreen(Point.Empty));if(pt.Y<settingsScroll.Value)settingsScroll.SetValue(pt.Y-8);else if(pt.Y+c.Height>settingsScroll.Value+settingsViewport.Height)settingsScroll.SetValue(pt.Y+c.Height-settingsViewport.Height+8);};
+                BindScrollEvents(c);
             }
         }
+        void UpdateScrollRange(){if(settingsScroll==null||settingsViewport==null||settingsFlow==null)return;settingsScroll.SetRange(settingsFlow.Height,settingsViewport.Height);settingsFlow.Top=-settingsScroll.Value;}
+        void ResizeSettings(){
+            if(resizingSettings||settingsFlow==null||settingsViewport==null)return;
+            resizingSettings=true;
+            try{
+                int width=Math.Max(360,settingsViewport.ClientSize.Width-14);
+                settingsFlow.MaximumSize=new Size(width+12,0);
+                foreach(Control c in settingsFlow.Controls){
+                    var row=c as FlowLayoutPanel;
+                    if(row!=null){row.Width=width;if(row.Controls.Count==2){int labelWidth=Math.Min(280,width/2);row.Controls[0].Width=labelWidth;row.Controls[1].Width=Math.Max(80,Math.Min((row.Controls[1] is NumericUpDown)?100:435,width-labelWidth-15));}}
+                    var l=c as Label;if(l!=null&&!l.AutoSize)l.Width=width;
+                    if(c is ToggleCheck)c.Width=width;
+                }
+            }finally{resizingSettings=false;UpdateScrollRange();}
+        }
+
         void ShowPage(bool showSettings){
             if(showSettings){settings.BringToFront();settings.Visible=true;home.Visible=false;ResizeSettings();UpdateProfileLabels();}
             else{padLearn=-1;home.BringToFront();home.Visible=true;settings.Visible=false;UpdatePadButtons();}
@@ -338,7 +418,10 @@ namespace GameSwitch {
                 var list=Audio.List();string currentAudio=null;try{currentAudio=Audio.Default().Id;}catch{}
                 AudioHints.Fill(headphones,list,"hp",cfg.TvName,hp,currentAudio,showAudio!=null&&showAudio.Checked);
                 AudioHints.Fill(tvAudio,list,"tv",cfg.TvName,ta,currentAudio,showAudio!=null&&showAudio.Checked);
-                if(report)Report("Звук найден. Проверьте устройства и сохраните настройки.");
+                var sources=Audio.List(1);string defaultMic=null;try{defaultMic=Audio.Default(1).Id;}catch{}
+                var headset=headphones.SelectedItem as AudioDevice;var suggested=AudioHints.GuessMic(sources,headset,defaultMic);
+                if(microphones!=null)for(int i=0;i<3;i++){string selected=Selected(microphones[i])??cfg.Microphones[i];AudioHints.FillMic(microphones[i],sources,selected,suggested,showAudio!=null&&showAudio.Checked);}
+                if(report)Report("Звук и микрофоны найдены. Проверьте устройства и сохраните настройки.");
             }catch(Exception ex){Store.Log("Audio list: "+ex.Message);if(report)Report(ex.Message,true);}
         }
         void QuickSetup(){
@@ -366,8 +449,8 @@ namespace GameSwitch {
             }catch(Exception ex){Report("Автонастройка: "+ex.Message,true);ShowPage(true);}
             finally{busy=false;RefreshState();if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
         }
-        string PadCaption(int i){return cfg.Pads!=null&&cfg.Pads[i]!=null?cfg.Pads[i].Label:"Назначить кнопку / сочетание";}
-        void UpdatePadButtons(){if(padButtons==null)return;for(int i=0;i<padButtons.Length;i++)if(padButtons[i]!=null)padButtons[i].Text=i==padLearn?"Удерживайте кнопку 0,7 с…":PadCaption(i);}
+        string PadCaption(int i){return cfg.Pads!=null&&cfg.Pads[i]!=null?ControllerInput.Caption(cfg.Pads[i]):"Назначить кнопку / сочетание";}
+        void UpdatePadButtons(){if(padButtons==null)return;for(int i=0;i<padButtons.Length;i++)if(padButtons[i]!=null)padButtons[i].Text=i==padLearn?"Удерживайте "+(cfg.PadHoldMs/1000.0).ToString("0.#")+" с…":PadCaption(i);}
         void BeginLearn(int i){
             if(controllers==null||busy)return;
             if(padLearn==i){padLearn=-1;UpdatePadButtons();controllers.Reset();return;}
@@ -377,17 +460,17 @@ namespace GameSwitch {
             if(controllers==null||IsDisposed)return;
             try{
                 controllers.Poll();
-                if(padStatus!=null&&settings.Visible)padStatus.Text=padLearn>=0?"Ожидаем комбинацию…":controllers.Status;
+                if(padStatus!=null&&settings.Visible)padStatus.Text=String.IsNullOrEmpty(controllers.LiveButtons)?(padLearn>=0?"Ожидаем комбинацию…":controllers.Status):controllers.LiveButtons;
                 if(padLearn>=0){
                     if(DateTime.UtcNow>learnUntil){padLearn=-1;UpdatePadButtons();Report("Назначение отменено.");return;}
-                    var bind=controllers.Learn();if(bind==null)return;
+                    var bind=controllers.Learn(cfg.PadHoldMs);if(bind==null)return;
                     int i=padLearn;padLearn=-1;
                     if(cfg.Pads.Where((p,j)=>j!=i&&p!=null&&p.Device==bind.Device&&p.Buttons==bind.Buttons).Any()){Report("Это сочетание уже назначено другому действию.",true);}
                     else{cfg.Pads[i]=bind;Store.Save(cfg);Report("Назначено: "+bind.Label);}
-                    controllers.Reset();UpdatePadButtons();return;
+                    controllers.Reset();UpdatePadButtons();RefreshState();return;
                 }
                 if(busy||!cfg.PadEnabled||fields.Any(f=>f.Focused)){controllers.Reset();return;}
-                int action=controllers.Action(cfg.Pads);
+                int action=controllers.Action(cfg.Pads,cfg.PadHoldMs);
                 if(action>=0){controllers.Reset();if(action<3)RunMode(action,false);else if(action==3)ToggleAudio();else SmartSwitch();}
             }catch(Exception ex){Store.Log("Controller poll: "+ex.Message);}
         }
@@ -424,7 +507,7 @@ namespace GameSwitch {
                 using(var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")){
                     if(startup.Checked)key.SetValue("GameSwitch","\""+Application.ExecutablePath+"\" --tray");else key.DeleteValue("GameSwitch",false);
                 }
-                cfg.Keys=proposed;cfg.Headphones=hp;cfg.TvAudio=ta;cfg.PadEnabled=padEnabled.Checked;cfg.Startup=startup.Checked;cfg.AutoUpdate=updateCheck.Checked;cfg.Tray=trayCheck.Checked;cfg.Steam=steam.Checked;cfg.Delay=(int)delay.Value;
+                cfg.Keys=proposed;cfg.Headphones=hp;cfg.TvAudio=ta;cfg.Microphones=microphones.Select(x=>Selected(x)??"auto").ToArray();cfg.PadEnabled=padEnabled.Checked;cfg.Startup=startup.Checked;cfg.AutoUpdate=updateCheck.Checked;cfg.Tray=trayCheck.Checked;cfg.Steam=steam.Checked;cfg.Delay=(int)delay.Value;
                 Store.Save(cfg);hotkeysReady=true;Report("Настройки сохранены.");RefreshState();
             }catch(Exception ex){Report(ex.Message,true);}
         }
@@ -457,17 +540,66 @@ namespace GameSwitch {
             if(status!=null){status.Text=message;status.ForeColor=error?Theme.Warn:Theme.Sub;}
             if(error&&tray!=null)tray.ShowBalloonTip(4500,"GameSwitch",message,ToolTipIcon.Warning);
         }
+        static string DeviceName(List<AudioDevice> list,string id){
+            if(String.IsNullOrEmpty(id))return "будет найден автоматически";
+            var a=list.FirstOrDefault(x=>x.Id==id);return a==null?"устройство не найдено":a.Name+(a.State==1?"":" (недоступно)");
+        }
+        static string ScreenDetails(DisplayProfile profile, List<ScreenTarget> screens){
+            if(profile==null)return "Экраны: ещё не настроены";
+            var names=new List<string>();
+            for(int i=0;i<profile.Count;i++){
+                int off=i*DisplayProfile.PathSize;string id=BitConverter.ToString(profile.Paths,off+20,12);
+                var screen=screens.FirstOrDefault(x=>x.Id==id);string name=screen==null?"Экран недоступен":screen.Name;
+                uint index=BitConverter.ToUInt32(profile.Paths,off+12);
+                if(index<(uint)(profile.Modes.Length/DisplayProfile.ModeSize)){
+                    int m=(int)index*DisplayProfile.ModeSize;
+                    if(BitConverter.ToUInt32(profile.Modes,m)==1){
+                        uint w=BitConverter.ToUInt32(profile.Modes,m+16),h=BitConverter.ToUInt32(profile.Modes,m+20);
+                        if(w>0&&h>0)name+=" "+w+"×"+h;
+                    }
+                }
+                uint num=BitConverter.ToUInt32(profile.Paths,off+48),den=BitConverter.ToUInt32(profile.Paths,off+52);
+                if(num>0&&den>0)name+=" · "+Math.Round((double)num/den,1)+" Гц";
+                names.Add(name);
+            }
+            return String.Join(" / ",names.ToArray());
+        }
         void RefreshState(){
             if(cards==null)return;
             try{
-                var p=Displays.Capture();AudioDevice a=null;try{a=Audio.Default();}catch{}
+                var p=Displays.Capture();AudioDevice a=null,mic=null;try{a=Audio.Default();}catch{}try{mic=Audio.Default(1);}catch{}
+                var screens=new List<ScreenTarget>();try{screens=Discovery.Detect();}catch{}
+                var outputs=new List<AudioDevice>();var inputs=new List<AudioDevice>();try{outputs=Audio.List();inputs=Audio.List(1);}catch{}
+                var headset=outputs.FirstOrDefault(x=>x.Id==cfg.Headphones)??AudioHints.Guess(outputs,"hp",cfg.TvName,a==null?null:a.Id);
+                var autoMic=AudioHints.GuessMic(inputs,headset,mic==null?null:mic.Id);
                 bool isPc=p.SameTargets(pc),isTv=p.SameTargets(tv);
                 current.Text=isPc?"Рабочий стол":isTv?"Игра на телевизоре":"Текущие дисплеи";
-                sub.Text=p.Count+" активных диспл.  •  "+(a==null?"звук недоступен":a.Name);
-                for(int i=0;i<3;i++){
-                    cards[i].Hotkey=KeyField.Format(cfg.Keys[i]);cards[i].Ready=pc!=null&&tv!=null;
-                    cards[i].Active=i==0?isPc:isTv&&a!=null&&a.Id==(i==1?cfg.Headphones:cfg.TvAudio);
-                    cards[i].Invalidate();
+                sub.Text=p.Count+" активных диспл.  •  "+(a==null?"звук недоступен":a.Name)+"  •  "+(mic==null?"микрофон не найден":mic.Name);
+                for(int i=0;i<4;i++){
+                    var c=cards[i];int index=i==3?4:i;
+                    c.Hotkey=KeyField.Format(cfg.Keys[index]);c.PadHotkey=cfg.PadEnabled?ControllerInput.Caption(cfg.Pads[index]):"Хоткеи отключены";
+                    if(i==3){
+                        c.Ready=pc!=null&&tv!=null;c.Active=false;
+                        int next=isTv?0:cfg.LastTvMode;
+                        c.Details="Следующий режим: "+cards[next].Title;
+                        c.AudioText="Геймпад: "+(controllers==null?"Поиск…":controllers.Status);
+                        c.MicText="Удержание: "+(cfg.PadHoldMs/1000.0).ToString("0.#")+" с";
+                    }else{
+                        var profile=i==0?pc:tv;string outputId=i==2?cfg.TvAudio:cfg.Headphones;
+                        bool found=profile!=null&&profile.Targets.All(x=>screens.Any(y=>y.Id==x));
+                        var output=outputs.FirstOrDefault(x=>x.Id==outputId);
+                        string choice=cfg.Microphones[i];
+                        c.Ready=pc!=null&&tv!=null&&found&&(output==null?String.IsNullOrEmpty(outputId):output.State==1||i==2);
+                        c.Active=i==0?isPc:isTv&&a!=null&&a.Id==outputId;
+                        c.Details="Экраны: "+ScreenDetails(c.Active?p:profile,screens);
+                        c.AudioText="Звук: "+DeviceName(outputs,outputId);
+                        c.MicText="Микрофон: "+(choice=="keep"?"не менять":choice=="auto"?(autoMic==null?"авто (нет уверенного выбора)":"авто — "+autoMic.Name):DeviceName(inputs,choice));
+                        c.StateText=c.Active?"АКТИВЕН":profile==null?"НЕ НАСТРОЕН":!found?"ЭКРАН НЕ НАЙДЕН":c.Ready?"ГОТОВ":"ПРОВЕРИТЬ ЗВУК";
+                    }
+                    c.AccessibleDescription=c.Details+"; "+c.AudioText+"; "+c.MicText+"; "+c.Hotkey+"; "+c.PadHotkey;
+                    string help=String.Join(Environment.NewLine,new[]{c.Details,c.AudioText,c.MicText,"Клавиатура: "+c.Hotkey,"Геймпад: "+c.PadHotkey});
+                    if(cardTips.GetToolTip(c)!=help)cardTips.SetToolTip(c,help);
+                    c.Invalidate();
                 }
             }catch(Exception ex){current.Text="Не удалось прочитать дисплеи";sub.Text=ex.Message;}
             UpdateButtons();
@@ -529,6 +661,22 @@ namespace GameSwitch {
                     }
                     if(!String.IsNullOrEmpty(id))await Task.Run(()=>Audio.Set(id));else warnings.Add("Выберите устройство звука в настройках.");
                 }catch(Exception audioError){warnings.Add("Звук: "+audioError.Message);}
+                if(!emergency)try{
+                    string choice=cfg.Microphones[mode];
+                    if(choice!="keep"){
+                        string inputId=choice;
+                        if(choice=="auto"){
+                            var selected=await Task.Run(()=>{
+                                var outputs=Audio.List();var headset=outputs.FirstOrDefault(x=>x.Id==cfg.Headphones);
+                                var inputs=Audio.List(1);string currentMic=null;try{currentMic=Audio.Default(1).Id;}catch{}
+                                return AudioHints.GuessMic(inputs,headset,currentMic);
+                            });
+                            inputId=selected==null?null:selected.Id;
+                        }
+                        if(!String.IsNullOrEmpty(inputId))await Task.Run(()=>Audio.SetInput(inputId));
+                        else warnings.Add("Микрофон: нет уверенного выбора, текущий оставлен.");
+                    }
+                }catch(Exception micError){warnings.Add("Микрофон: "+micError.Message);}
                 if(cfg.Steam&&!emergency){
                     if(mode==0&&(session||wasTv)){
                         if(Process.GetProcessesByName("steam").Length>0){string err=TrySteam(false);if(err!=null)warnings.Add(err);}

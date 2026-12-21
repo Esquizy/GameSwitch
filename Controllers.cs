@@ -64,7 +64,7 @@ namespace GameSwitch {
             }finally{Marshal.FreeHGlobal(info);}
             string id=vendor!=0?String.Format("HID:{0:X4}:{1:X4}",vendor,product):"HID:"+upper;
             bool sony=vendor==0x054c||upper.Contains("VID_054C")||upper.Contains("VID&0002054C");
-            string label=sony?"PlayStation":vendor!=0?String.Format("HID {0:X4}:{1:X4}",vendor,product):"HID-геймпад";
+            string label=sony?SonyName(id):vendor!=0?String.Format("HID {0:X4}:{1:X4}",vendor,product):"HID-геймпад";
             n=0;if(GetRawInputDeviceInfo(h,0x20000005,IntPtr.Zero,ref n)==0xffffffff||n==0||n>65536)return null;
             p=Marshal.AllocHGlobal((int)n);
             if(GetRawInputDeviceInfo(h,0x20000005,p,ref n)==0xffffffff){Marshal.FreeHGlobal(p);return null;}
@@ -97,30 +97,50 @@ namespace GameSwitch {
                 }
             }catch(DllNotFoundException){xinput=false;}catch(EntryPointNotFoundException){xinput=false;}
             var now=DateTime.UtcNow;
-            foreach(string k in states.Keys.Where(k=>!k.StartsWith("x")&&(now-states[k].Last).TotalSeconds>5).ToArray())states.Remove(k);
+            foreach(string k in states.Keys.Where(k=>!k.StartsWith("x")&&(now-states[k].Last).TotalSeconds>12).ToArray())states.Remove(k);
             Status=states.Count==0?"Геймпад не обнаружен — нажмите кнопку":String.Join(" · ",states.Values.Select(x=>x.Name).Distinct().ToArray());
         }
-        static string Describe(State s){
-            var labels=new List<string>();
-            if(s.Device=="XINPUT"){
-                string[] n={"↑","↓","←","→","Start","Back","L3","R3","LB","RB","Guide","?","A","B","X","Y","LT","RT"};
-                for(int i=0;i<n.Length;i++)if((s.Mask&(1UL<<i))!=0)labels.Add(n[i]);
-            }else for(int i=0;i<64;i++)if((s.Mask&(1UL<<i))!=0)labels.Add("B"+(i+1));
-            return s.Name+": "+String.Join(" + ",labels.ToArray());
+        static string SonyName(string device){
+            if(device=="HID:054C:05C4"||device=="HID:054C:09CC"||device=="HID:054C:0BA0")return "DualShock 4";
+            if(device=="HID:054C:0CE6")return "DualSense";
+            if(device=="HID:054C:0DF2")return "DualSense Edge";
+            return "PlayStation";
         }
+        internal static string DescribeBinding(string device,ulong mask,string name=null){
+            var labels=new List<string>();
+            if(device=="XINPUT"){
+                string[] n={"↑","↓","←","→","Start","Back","L3","R3","LB","RB","Guide","?","A","B","X","Y","LT","RT"};
+                for(int i=0;i<n.Length;i++)if((mask&(1UL<<i))!=0)labels.Add(n[i]);
+                name="Xbox / XInput";
+            }else{
+                bool sony=device!=null&&device.StartsWith("HID:054C:",StringComparison.OrdinalIgnoreCase);
+                string model=sony?SonyName(device):null;
+                bool known=sony&&model!="PlayStation";
+                string[] buttons={"□ Квадрат","× Крестик","○ Круг","△ Треугольник","L1","R1","L2","R2",model=="DualShock 4"?"Share":"Create","Options","L3","R3","PS","Touchpad","Mute"};
+                for(int i=0;i<64;i++)if((mask&(1UL<<i))!=0)labels.Add(known&&i<buttons.Length&&(i!=14||model!="DualShock 4")?buttons[i]:"B"+(i+1));
+                if(sony)name=model;
+            }
+            return (name??"HID")+": "+String.Join(" + ",labels.ToArray());
+        }
+        public static string Caption(PadBinding b){
+            if(b==null)return "Не назначено";
+            if(b.Device=="XINPUT"||(b.Device??"").StartsWith("HID:054C:"))return DescribeBinding(b.Device,b.Buttons);
+            return b.Label??DescribeBinding(b.Device,b.Buttons);
+        }
+        public string LiveButtons {get{return String.Join(" · ",states.Values.Where(x=>x.Mask!=0).Select(x=>DescribeBinding(x.Device,x.Mask,x.Name)).Distinct().ToArray());}}
         public void Reset(){foreach(var s in states.Values){s.Armed=s.Mask==0;s.Fired=false;}}
-        public PadBinding Learn(){
+        public PadBinding Learn(int holdMs){
             var now=DateTime.UtcNow;
-            foreach(var s in states.Values)if(s.Armed&&s.Mask!=0&&!s.Fired&&(now-s.Since).TotalMilliseconds>=700){
-                s.Fired=true;return new PadBinding{Device=s.Device,Mask=s.Mask.ToString("X",CultureInfo.InvariantCulture),Label=Describe(s)};
+            foreach(var s in states.Values)if(s.Armed&&s.Mask!=0&&!s.Fired&&(now-s.Since).TotalMilliseconds>=holdMs){
+                s.Fired=true;return new PadBinding{Device=s.Device,Mask=s.Mask.ToString("X",CultureInfo.InvariantCulture),Label=DescribeBinding(s.Device,s.Mask,s.Name)};
             }
             return null;
         }
-        public int Action(PadBinding[] bindings){
+        public int Action(PadBinding[] bindings,int holdMs){
             if(bindings==null)return -1;
             var now=DateTime.UtcNow;
             foreach(var s in states.Values){
-                if(!s.Armed||s.Fired||s.Mask==0||(now-s.Since).TotalMilliseconds<1250)continue;
+                if(!s.Armed||s.Fired||s.Mask==0||(now-s.Since).TotalMilliseconds<holdMs)continue;
                 for(int i=0;i<bindings.Length;i++){var b=bindings[i];if(b!=null&&b.Device==s.Device&&b.Buttons==s.Mask){s.Fired=true;return i;}}
             }
             return -1;

@@ -22,7 +22,9 @@ namespace GameSwitch {
         public int LastTvMode { get; set; }
         public bool PadEnabled { get; set; }
         public PadBinding[] Pads { get; set; }
-        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; Pads=new PadBinding[5]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076 }; }
+        public int PadHoldMs { get; set; }
+        public string[] Microphones { get; set; }
+        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto"}; Pads=new PadBinding[5]; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B, 0x00030076 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -46,6 +48,9 @@ namespace GameSwitch {
                 if (c == null || c.Keys == null || c.Keys.Length != 5) return new Config();
                 if(c.Pads==null||c.Pads.Length!=5)c.Pads=new PadBinding[5];
                 c.LastTvMode=c.LastTvMode==2?2:1;
+                c.PadHoldMs=Math.Max(500,Math.Min(5000,((c.PadHoldMs<=0?2000:c.PadHoldMs)+250)/500*500));
+                if(c.Microphones==null||c.Microphones.Length!=3)c.Microphones=new[]{"auto","auto","auto"};
+                for(int i=0;i<3;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";
                 c.Delay = Math.Max(1, Math.Min(15, c.Delay));
                 return c;
             } catch (Exception ex) { Log("Settings: " + ex.Message); return new Config(); }
