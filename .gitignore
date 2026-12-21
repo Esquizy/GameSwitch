@@ -1,0 +1,9 @@
+*.exe
+*.pdb
+*.user
+*.gsprofile
+*.log
+settings.json
+bin/
+obj/
+.vs/

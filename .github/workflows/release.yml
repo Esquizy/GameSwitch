@@ -1,0 +1,40 @@
+name: Build and release GameSwitch
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: gameswitch-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile standalone Windows executable
+        shell: cmd
+        run: Build.cmd
+      - name: Verify executable and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path .\GameSwitch.exe).Path
+          $assembly = [Reflection.AssemblyName]::GetAssemblyName($exe)
+          if ($assembly.Name -ne 'GameSwitch') { throw 'Incorrect assembly name' }
+          $version = $assembly.Version.ToString(3)
+          $source = Get-Content VersionInfo.cs -Raw
+          if ($source -notmatch ('Current\s*=\s*"' + [regex]::Escape($version) + '"')) { throw 'Version mismatch' }
+          $tag = "v$version"
+          Get-FileHash $exe -Algorithm SHA256
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists; published executables are immutable."
+            exit 0
+          }
+          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "GameSwitch $tag Beta" --notes "Single-file Windows 11 beta. Download GameSwitch.exe and run it. No archive or installer required."
+          if ($LASTEXITCODE -ne 0) { throw 'Release failed' }

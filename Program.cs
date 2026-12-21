@@ -1,0 +1,84 @@
+﻿using System;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+using System.Runtime.InteropServices;
+
+namespace GameSwitch {
+    internal sealed class Config {
+        public string Headphones { get; set; }
+        public string TvAudio { get; set; }
+        public bool Steam { get; set; }
+        public bool Tray { get; set; }
+        public bool Startup { get; set; }
+        public bool AutoUpdate { get; set; }
+        public int Delay { get; set; }
+        public bool PcTrusted { get; set; }
+        public bool TvTrusted { get; set; }
+        public int[] Keys { get; set; }
+        public Config() { Steam = true; Tray = true; AutoUpdate = true; Delay = 3; Keys = new int[] { 0x00030078, 0x00030079, 0x0003007A, 0x0003007B }; }
+    }
+    internal static class Store {
+        public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameSwitch");
+        public static string Pc { get { return Path.Combine(Root, "pc.gsprofile"); } }
+        public static string Tv { get { return Path.Combine(Root, "tv.gsprofile"); } }
+        public static string Pending { get { return Path.Combine(Root, "rollback.gsprofile"); } }
+        static readonly string Settings = Path.Combine(Root, "settings.json");
+        static readonly object LogLock = new object();
+        public static void Atomic(string dest, Action<FileStream> write) {
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            string tmp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try {
+                using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { write(f); f.Flush(); }
+                if (File.Exists(dest)) File.Replace(tmp, dest, null); else File.Move(tmp, dest);
+            } finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        }
+        public static Config Load() {
+            if (!File.Exists(Settings)) return new Config();
+            try {
+                var c = new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(Settings));
+                if (c == null || c.Keys == null || c.Keys.Length != 4) return new Config();
+                c.Delay = Math.Max(1, Math.Min(15, c.Delay));
+                return c;
+            } catch (Exception ex) { Log("Settings: " + ex.Message); return new Config(); }
+        }
+        public static void Save(Config c) {
+            Atomic(Settings, f => { var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(c)); f.Write(b,0,b.Length); });
+        }
+        public static void Log(string message) {
+            try { lock (LogLock) { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root,"GameSwitch.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine, Encoding.UTF8); } } catch { }
+        }
+    }
+    internal static class Program {
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [STAThread] static void Main(string[] args) {
+            SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if(args.Length>0&&args[0]=="--apply-update"){Updates.Apply(args);return;}
+            if (args.Length != 0 && args[0] == "--restore-pc") {
+                bool recoveryOwner;
+                using (var recoveryMutex = new Mutex(true, "Local\\GameSwitch_V1", out recoveryOwner)) {
+                if (!recoveryOwner) { MessageBox.Show("GameSwitch уже открыт. Используйте Ctrl + Alt + F8 или закройте программу перед отдельным восстановлением.", "GameSwitch"); return; }
+                try {
+                    var p = DisplayProfile.Load(Store.Pc);
+                    if (p != null) Displays.Apply(p); else Displays.RestoreDatabase();
+                    Store.Log("Manual emergency recovery OK");
+                    if (File.Exists(Store.Pending)) File.Delete(Store.Pending);
+                    try { var c = Store.Load(); if (!String.IsNullOrEmpty(c.Headphones)) Audio.Set(c.Headphones); } catch (Exception ex) { Store.Log("Recovery audio: " + ex.Message); }
+                    MessageBox.Show("Дисплеи восстановлены.", "GameSwitch");
+                } catch (Exception ex) { Store.Log(ex.ToString()); MessageBox.Show(ex.Message, "GameSwitch: восстановление", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                return;
+                }
+            }
+            bool first;
+            using (var mutex = new Mutex(true, "Local\\GameSwitch_V1", out first)) {
+                if (!first) { MessageBox.Show("GameSwitch уже работает. Откройте его через значок рядом с часами.", "GameSwitch"); return; }
+                try { Updates.Cleanup(); Application.Run(new MainForm(args.Length > 0 && args[0] == "--tray")); }
+                catch (Exception ex) { Store.Log(ex.ToString()); MessageBox.Show(ex.ToString(), "GameSwitch: ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            }
+        }
+    }
+}
