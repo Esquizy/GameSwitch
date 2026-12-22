@@ -107,7 +107,7 @@ namespace GameSwitch {
             television.SelectedIndexChanged+=(s,e)=>RefreshChoices(true);
             all.CheckedChanged+=(s,e)=>RefreshChoices(false);
             var suggested=Discovery.SuggestTv(screens);
-            if(!String.IsNullOrEmpty(cfg.TvName)){var matches=screens.Where(x=>x.Name==cfg.TvName).ToList();if(matches.Count==1)suggested=matches[0];}
+            var remembered=Discovery.KnownTv(cfg,screens);if(remembered!=null)suggested=remembered;
             if(suggested!=null)television.SelectedItem=suggested;else RefreshChoices(true);
             Shown+=(s,e)=>{if(suggested!=null)info.Text="Предложение GameSwitch: "+suggested.Name+". Проверьте выбор.";};
         }
@@ -120,3 +120,4 @@ namespace GameSwitch {
         }
     }
 }
+

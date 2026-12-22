@@ -112,6 +112,7 @@ namespace GameSwitch {
         }
         string HelpFor(string name){
             if(name.Contains("удержания"))return "Сколько секунд удерживать комбинацию, чтобы случайно не переключить экран.";
+            if(name.Contains("автозапуска"))return "Пауза только при запуске вместе с Windows. Даёт драйверам время обнаружить мониторы и ТВ.";
             if(name.Contains("Steam"))return "Пауза после смены дисплея перед запуском Big Picture.";
             if(name.Contains("Аварийный"))return "Возвращает мониторы ПК, даже если проверка изображения не завершилась.";
             if(name.Contains("микрофон"))return "Авто ищет микрофон гарнитуры; можно оставить текущий или выбрать вручную.";
@@ -207,8 +208,8 @@ namespace GameSwitch {
                 for(int i=0;i<4;i++){next.Outputs[i]=Remap(next.Outputs[i],outputs,data.AudioNames);next.Microphones[i]=Remap(next.Microphones[i],inputs,data.AudioNames)??"auto";}
                 string warning=resolved?"Экраны найдены по названиям. Разрешение и частота будут повторно проверены.":"Экраны не найдены однозначно: текущие профили дисплеев сохранены. Настройте их вручную.";
                 if(MessageBox.Show(this,warning+"\nАудио сопоставлено по ID или названию. Ненайденные устройства оставлены на автовыборе. Импортировать?","Импорт",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-                next.Startup=cfg.Startup;next.PcTrusted=cfg.PcTrusted;next.TvTrusted=cfg.TvTrusted;
-                if(resolved){var now=Displays.Capture();var np=Discovery.Profile(p,now);var nt=Discovery.Profile(t,now);np.Save(Store.Pc);nt.Save(Store.Tv);pc=np;tv=nt;next.PcTrusted=false;next.TvTrusted=false;next.TvName=t[0].Name;var combo=Resolve(data.CombinedScreens,screens);if(combo!=null&&combo.Count>=2&&combo.Contains(t[0])&&combo.All(q=>q==t[0]||p.Contains(q))){combined=Discovery.Profile(combo,now);combined.Save(Store.Combined);next.CombinedTrusted=false;var primary=combo.Where(q=>q.Name==data.CombinedPrimaryName).ToList();next.CombinedPrimary=primary.Count==1?primary[0].Id:null;}else{next.CombinedPrimary=null;next.CombinedTrusted=false;combined=null;if(File.Exists(Store.Combined))File.Delete(Store.Combined);}}
+                next.Startup=cfg.Startup;next.TvIdentity=cfg.TvIdentity;next.PcTrusted=cfg.PcTrusted;next.TvTrusted=cfg.TvTrusted;
+                if(resolved){var now=Displays.Capture();var np=Discovery.Profile(p,now);var nt=Discovery.Profile(t,now);np.Save(Store.Pc);nt.Save(Store.Tv);pc=np;tv=nt;next.PcTrusted=false;next.TvTrusted=false;next.TvName=t[0].Name;next.TvIdentity=Discovery.IdentityMap(t).Values.FirstOrDefault();var combo=Resolve(data.CombinedScreens,screens);if(combo!=null&&combo.Count>=2&&combo.Contains(t[0])&&combo.All(q=>q==t[0]||p.Contains(q))){combined=Discovery.Profile(combo,now);combined.Save(Store.Combined);next.CombinedTrusted=false;var primary=combo.Where(q=>q.Name==data.CombinedPrimaryName).ToList();next.CombinedPrimary=primary.Count==1?primary[0].Id:null;}else{next.CombinedPrimary=null;next.CombinedTrusted=false;combined=null;if(File.Exists(Store.Combined))File.Delete(Store.Combined);}}
                 else {next.TvName=cfg.TvName;next.CombinedPrimary=cfg.CombinedPrimary;next.CombinedTrusted=cfg.CombinedTrusted;}
                 string error=BindHotkeys(next.Keys);if(error!=null){next.Keys=cfg.Keys;BindHotkeys(next.Keys);Report(error,true);}
                 cfg=next;Store.Save(cfg);
@@ -218,3 +219,4 @@ namespace GameSwitch {
         }
     }
 }
+

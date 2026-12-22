@@ -9,7 +9,19 @@ using System.Web.Script.Serialization;
 using System.Runtime.InteropServices;
 
 namespace GameSwitch {
+    public sealed class DisplayIdentity {
+        public string Path {get;set;}
+        public string Model {get;set;}
+        public string Serial {get;set;}
+        public string Name {get;set;}
+    }
+    public sealed class ScreenMetadata {
+        public string Hash {get;set;}
+        public Dictionary<string,DisplayIdentity> Identities {get;set;}
+    }
     internal sealed class Config {
+        public DisplayIdentity TvIdentity {get;set;}
+        public int StartupDelay {get;set;}
         public string Headphones { get; set; }
         public string TvAudio { get; set; }
         public bool Steam { get; set; }
@@ -38,7 +50,7 @@ namespace GameSwitch {
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
         public List<CustomScreenProfile> CustomProfiles {get;set;}
-        public Config() { CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
+        public Config() { StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -79,6 +91,7 @@ namespace GameSwitch {
             c.CustomProfiles=c.CustomProfiles.Where(x=>x!=null&&!String.IsNullOrEmpty(x.Name)).Take(16).ToList();
             c.ToastSeconds=Math.Max(2,Math.Min(15,c.ToastSeconds<=0?5:c.ToastSeconds));c.ToastPosition=Math.Max(0,Math.Min(8,c.ToastPosition));
             if(c.TvHz<-1||c.TvHz>1000)c.TvHz=0;if(c.TvWidth<0||c.TvHeight<0||c.TvWidth>16384||c.TvHeight>16384||(c.TvWidth==0)!=(c.TvHeight==0)){c.TvWidth=0;c.TvHeight=0;}
+            c.StartupDelay=Math.Max(0,Math.Min(30,c.StartupDelay));
             c.Delay=Math.Max(1,Math.Min(15,c.Delay));c.PadHoldMs=Math.Max(500,Math.Min(5000,((c.PadHoldMs<=0?2000:c.PadHoldMs)+250)/500*500));
             c.LastTvMode=c.LastTvMode==2?2:1;
             if(c.CloseAction<0||c.CloseAction>2)c.CloseAction=0;
@@ -104,7 +117,7 @@ namespace GameSwitch {
                 if (!recoveryOwner) { MessageBox.Show("GameSwitch уже открыт. Используйте Ctrl + Alt + F8 или закройте программу перед отдельным восстановлением.", "GameSwitch"); return; }
                 try {
                     var p = DisplayProfile.Load(Store.Pc);
-                    if (p != null) Displays.Apply(p); else Displays.RestoreDatabase();
+                    if(p!=null){Dictionary<string,string> ids;var rebound=Discovery.Rebind(p,Discovery.Detect(),out ids);if(rebound==null)throw new InvalidOperationException("Мониторы не найдены однозначно. Включите их и повторите.");Displays.Apply(rebound);}else Displays.RestoreDatabase();
                     Store.Log("Manual emergency recovery OK");
                     if (File.Exists(Store.Pending)) File.Delete(Store.Pending);
                     try { var c = Store.Load(); if (!String.IsNullOrEmpty(c.Headphones)) Audio.Set(c.Headphones); } catch (Exception ex) { Store.Log("Recovery audio: " + ex.Message); }
@@ -116,9 +129,10 @@ namespace GameSwitch {
             bool first;
             using (var mutex = new Mutex(true, "Local\\GameSwitch_V1", out first)) {
                 if (!first) { MessageBox.Show("GameSwitch уже работает. Откройте его через значок рядом с часами.", "GameSwitch"); return; }
-                try { Updates.Cleanup(); Application.Run(new MainForm(args.Length > 0 && args[0] == "--tray")); }
+                try { bool hidden=args.Length>0&&args[0]=="--tray";if(hidden)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); Application.Run(new MainForm(hidden)); }
                 catch (Exception ex) { Store.Log(ex.ToString()); MessageBox.Show(ex.ToString(), "GameSwitch: ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
     }
 }
+

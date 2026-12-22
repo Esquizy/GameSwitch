@@ -37,6 +37,16 @@ namespace GameSwitch {
                 Assert(BitConverter.ToUInt32(p.Paths,12)==UInt32.MaxValue&&BitConverter.ToUInt32(p.Paths,32)==UInt32.MaxValue,"invalidated source and target mode indices");
                 b.Score=100;a.Score=-15;Assert(Discovery.SuggestTv(new List<ScreenTarget>{a,b})==b,"TV suggestion");
                 a.Score=100;Assert(Discovery.SuggestTv(new List<ScreenTarget>{a,b})==null,"ambiguous TV is not guessed");
+                a.DevicePath="monitor-a";a.Model="model-a";a.Serial="A1";
+                b.DevicePath="monitor-b";b.Model="model-b";b.Serial="B1";
+                var old=Discovery.Profile(new List<ScreenTarget>{a,b},null);
+                var moved=Target(3,new[]{3});moved.DevicePath="monitor-a-new";moved.Model="model-a";moved.Serial="A1";
+                Dictionary<string,string> ids;var rebound=Discovery.Rebind(old,new List<ScreenTarget>{moved,b},out ids);
+                Assert(rebound!=null&&rebound.Targets.Contains(moved.Id)&&ids[a.Id]==moved.Id,"rebind by EDID serial");
+                var duplicate=Target(4,new[]{4});duplicate.DevicePath="other";duplicate.Model=moved.Model;duplicate.Serial=moved.Serial;
+                Assert(Discovery.Rebind(old,new List<ScreenTarget>{moved,duplicate,b},out ids)==null,"ambiguous serial rejected");
+                Assert(Discovery.Rebind(old,new List<ScreenTarget>{a},out ids)==null,"missing monitor preserves profile");
+                Assert(Discovery.ResolveIdentity(old.Identities[a.Id],new List<ScreenTarget>{a,moved})==a,"exact device path wins");
                 var hp=new AudioDevice{Id="hp",Name="Headphones",State=1,FormFactor=3};
                 var tv=new AudioDevice{Id="tv",Name="Yandex TV",State=8,FormFactor=9};
                 var ghost=new AudioDevice{Id="ghost",Name="NVIDIA Output",State=8,FormFactor=9};
@@ -71,3 +81,4 @@ namespace GameSwitch {
         }
     }
 }
+

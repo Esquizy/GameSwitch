@@ -7,6 +7,7 @@ using System.Windows.Forms;
 namespace GameSwitch {
     public sealed class CustomScreenProfile {
         public string Name {get;set;}
+        public Dictionary<string,DisplayIdentity> Identities {get;set;}
         public byte[] Paths {get;set;}
         public byte[] Modes {get;set;}
         public string Primary {get;set;}
@@ -15,7 +16,7 @@ namespace GameSwitch {
         public int Key {get;set;}
         internal DisplayProfile Snapshot(){
             if(Paths==null||Paths.Length<DisplayProfile.PathSize||Paths.Length>128*DisplayProfile.PathSize||Paths.Length%DisplayProfile.PathSize!=0||Modes==null||Modes.Length>512*DisplayProfile.ModeSize||Modes.Length%DisplayProfile.ModeSize!=0)throw new InvalidOperationException("Повреждён профиль экранов.");
-            return new DisplayProfile{Paths=Paths,Modes=Modes};
+            return new DisplayProfile{Paths=Paths,Modes=Modes,Identities=Identities};
         }
         public override string ToString(){return Name+(Key==0?"":" · "+KeyField.Format(Key));}
     }
@@ -62,7 +63,8 @@ namespace GameSwitch {
                             if(key.Value!=0&&(cfg.Keys.Contains(key.Value)||cfg.CustomProfiles.Any(x=>x!=old&&x.Key==key.Value)))throw new InvalidOperationException("Хоткей уже назначен.");
                             var actual=Displays.Capture();var ids=chosen.Select(x=>x.Id).OrderBy(x=>x,StringComparer.Ordinal);
                             var candidate=ids.SequenceEqual(actual.Targets)&&(chosen.Count==1||DisplayModes.IsExtended(actual))?actual:ids.SequenceEqual(existing.Targets)?existing:Discovery.Profile(chosen,actual);
-                            var p=new CustomScreenProfile{Name=title,Paths=candidate.Paths,Modes=candidate.Modes,Primary=main.Id,Output=Selected(output)??"keep",Mic=Selected(mic)??"keep",Key=key.Value};
+                            Discovery.Remember(candidate,all);
+                            var p=new CustomScreenProfile{Identities=candidate.Identities,Name=title,Paths=candidate.Paths,Modes=candidate.Modes,Primary=main.Id,Output=Selected(output)??"keep",Mic=Selected(mic)??"keep",Key=key.Value};
                             int index=old==null?cfg.CustomProfiles.Count:cfg.CustomProfiles.IndexOf(old);
                             if(old==null)cfg.CustomProfiles.Add(p);else cfg.CustomProfiles[index]=p;
                             var error=BindHotkeys(cfg.Keys);if(error!=null){if(old==null)cfg.CustomProfiles.Remove(p);else cfg.CustomProfiles[index]=old;BindHotkeys(cfg.Keys);throw new InvalidOperationException(error);}
@@ -75,3 +77,4 @@ namespace GameSwitch {
         }
     }
 }
+

@@ -216,7 +216,7 @@ namespace GameSwitch {
                         ShowWindow();
                         Report("Обнаружено незавершённое переключение. Восстанавливаем дисплеи.");
                         busy=true; UpdateButtons();
-                        try { var p=DisplayProfile.Load(Store.Pending); await Task.Run(()=>Displays.Apply(p));File.Delete(Store.Pending);Report("Предыдущая конфигурация восстановлена."); }
+                        try { var p=DisplayProfile.Load(Store.Pending);Dictionary<string,string> ids;var recovered=Discovery.Rebind(p,Discovery.Detect(),out ids);if(recovered==null)throw new InvalidOperationException("Экраны восстановления пока недоступны.");await Task.Run(()=>Displays.Apply(recovered));File.Delete(Store.Pending);Report("Предыдущая конфигурация восстановлена."); }
                         catch(Exception ex){Report("Не удалось восстановить: "+ex.Message,true);}
                         finally{busy=false;UpdateButtons();}
                     }
@@ -228,7 +228,7 @@ namespace GameSwitch {
             FormClosing+=ClosingChoice;
             FormClosed+=(s,e)=>{refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
             Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
-            refresh=new System.Windows.Forms.Timer{Interval=3000};refresh.Tick+=(s,e)=>{if(Visible&&!busy)RefreshState();WatchGameWindows();if(cfg.AutoUpdate&&!busy&&!checkingUpdate&&DateTime.UtcNow>=nextUpdate){nextUpdate=DateTime.UtcNow.AddHours(6);CheckUpdates(false);}};refresh.Start();
+            refresh=new System.Windows.Forms.Timer{Interval=3000};refresh.Tick+=(s,e)=>{if(!busy){if(Visible)RefreshState();else if(DateTime.UtcNow>=nextScreenScan){nextScreenScan=DateTime.UtcNow.AddSeconds(9);try{RefreshBindings(Discovery.Detect());}catch{}}}WatchGameWindows();if(cfg.AutoUpdate&&!busy&&!checkingUpdate&&DateTime.UtcNow>=nextUpdate){nextUpdate=DateTime.UtcNow.AddHours(6);CheckUpdates(false);}};refresh.Start();
         }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e);int val=1;try{DwmSetWindowAttribute(Handle,20,ref val,4);}catch{} }
         protected override void WndProc(ref Message m) {
@@ -327,9 +327,9 @@ namespace GameSwitch {
             var d=Theme.Label(description,9,false,Theme.Sub);d.AutoSize=false;d.Height=36;d.Width=700;settingsFlow.Controls.Add(d);
         }
         FlowLayoutPanel Line(string name,Control control){
-            var row=new FlowLayoutPanel{Width=700,Height=42,WrapContents=false,Margin=new Padding(0,0,0,4)};
-            var label=Theme.Label(name,10);label.AutoSize=false;label.Width=230;label.Height=30;label.TextAlign=ContentAlignment.MiddleLeft;label.Margin=new Padding(0);
-            row.Controls.Add(label);row.Controls.Add(control);settingsTips.SetToolTip(label,HelpFor(name));settingsTips.SetToolTip(control,HelpFor(name));settingsFlow.Controls.Add(row);return row;
+            var row=new FlowLayoutPanel{Width=700,Height=46,WrapContents=false,Margin=new Padding(0,0,0,5)};
+            var label=Theme.Label(name,10);label.AutoSize=false;label.Width=230;label.Height=36;label.TextAlign=ContentAlignment.MiddleLeft;label.Margin=new Padding(0);
+            control.Margin=new Padding(0,Math.Max(0,(36-control.Height)/2),0,0);row.Controls.Add(label);row.Controls.Add(control);settingsTips.SetToolTip(label,HelpFor(name));settingsTips.SetToolTip(control,HelpFor(name));settingsFlow.Controls.Add(row);return row;
         }
         DarkCombo AudioCombo(){return new DarkCombo{BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=Theme.Font(10),Width=435,DropDownWidth=600};}
         CheckBox Check(string text,bool value){return new ToggleCheck(text,value);}
@@ -377,7 +377,10 @@ namespace GameSwitch {
             trayCheck=Check("Сворачивать в трей при минимизации",cfg.Tray);settingsFlow.Controls.Add(trayCheck);
             startup=Check("Запускаться вместе с Windows",cfg.Startup);settingsFlow.Controls.Add(startup);
             delay=new DarkSlider{Minimum=1,Maximum=15,Step=1,Value=cfg.Delay};
-            Line("Задержка запуска Steam",delay);AddCloseSetting();AddToastSettings();
+            Line("Задержка запуска Steam",delay);
+            var startupDelay=new DarkSlider{Minimum=0,Maximum=30,Step=1,Value=cfg.StartupDelay};Line("Задержка автозапуска",startupDelay);
+            startupDelay.ValueChanged+=(s,e)=>{cfg.StartupDelay=startupDelay.Value;try{Store.Save(cfg);}catch(Exception ex){Report(ex.Message,true);}};
+            AddCloseSetting();AddToastSettings();
             updateCheck=Check("Автоматически проверять обновления",cfg.AutoUpdate);settingsFlow.Controls.Add(updateCheck);updateCheck.CheckedChanged+=(s,e)=>{try{cfg.AutoUpdate=updateCheck.Checked;Store.Save(cfg);if(cfg.AutoUpdate)nextUpdate=DateTime.UtcNow;}catch(Exception ex){Report(ex.Message,true);}};
             var save=Theme.Button("Сохранить настройки",true);save.Width=260;save.Click+=(s,e)=>SaveSettings();/* save button pinned below settings */ AddSaveBar(save);
             Section("Обновления DEV","Новый EXE загружается из GitHub Releases после проверки SHA-256. Установка только с подтверждения.");
@@ -403,9 +406,10 @@ namespace GameSwitch {
                 settingsFlow.MaximumSize=new Size(width+12,0);settingsFlow.Width=width+12;
                 foreach(Control c in settingsFlow.Controls){
                     var row=c as FlowLayoutPanel;
-                    if(row!=null){row.Width=width;if(row.Controls.Count==2){int labelWidth=Math.Min(280,width/2);row.Controls[0].Width=labelWidth;row.Controls[1].Width=Math.Max(80,Math.Min(610,width-labelWidth-15));}}
+                    if(row!=null){row.Width=width;if(row.Controls.Count==2){int labelWidth=Math.Min(260,width/2);row.Controls[0].Width=labelWidth;row.Controls[1].Width=Math.Max(80,Math.Min(610,width-labelWidth-15));}}
                     var l=c as Label;if(l!=null&&!l.AutoSize)l.Width=width;
                     if(c is ToggleCheck)c.Width=width;
+                    if(row==null)c.Margin=new Padding(0,c.Margin.Top,0,Math.Max(5,c.Margin.Bottom));
                 }
             }finally{resizingSettings=false;UpdateScrollRange();}
         }
@@ -440,7 +444,7 @@ namespace GameSwitch {
             if(busy)return;
             busy=true;UpdateButtons();if(controllers!=null)controllers.Reset();
             try{
-                var screens=Discovery.Detect();
+                var screens=Discovery.Detect();RefreshBindings(screens);
                 if(screens.Count<2){Report("Нужно минимум два обнаруженных экрана. Включите ТВ и проверьте кабель.",true);ShowPage(true);return;}
                 var audio=new List<AudioDevice>();string currentAudio=null;try{audio=Audio.List();currentAudio=Audio.Default().Id;}catch{}
                 using(var dialog=new SetupDialog(screens,audio,cfg,currentAudio)){
@@ -448,12 +452,12 @@ namespace GameSwitch {
                     var now=Displays.Capture();
                     var newPc=Discovery.Profile(dialog.Monitors,now);var newTv=Discovery.Profile(new List<ScreenTarget>{dialog.Tv},now);
                     // Preserve already tested configurations if the same physical screens were selected.
-                    if(pc!=null&&pc.Modes.Length>0&&pc.SameTargets(newPc))newPc=pc;
-                    if(tv!=null&&tv.Modes.Length>0&&tv.SameTargets(newTv))newTv=tv;
+                    if(pc!=null&&pc.Modes.Length>0&&pc.SameTargets(newPc)&&ProfileAvailable(pc,screens))newPc=pc;
+                    if(tv!=null&&tv.Modes.Length>0&&tv.SameTargets(newTv)&&ProfileAvailable(tv,screens))newTv=tv;
                     newPc.Save(Store.Pc);newTv.Save(Store.Tv);
                     cfg.PcTrusted=Object.ReferenceEquals(newPc,pc)&&cfg.PcTrusted;
                     cfg.TvTrusted=Object.ReferenceEquals(newTv,tv)&&cfg.TvTrusted;
-                    pc=newPc;tv=newTv;cfg.TvName=dialog.Tv.Name;InvalidateCombinedIfNeeded();
+                    pc=newPc;tv=newTv;cfg.TvName=dialog.Tv.Name;cfg.TvIdentity=Discovery.IdentityMap(new[]{dialog.Tv}).Values.FirstOrDefault();InvalidateCombinedIfNeeded();
                     cfg.Headphones=dialog.Headphones;cfg.TvAudio=dialog.TvAudio;Store.Save(cfg);
                     headphones.SelectedIndex=-1;tvAudio.SelectedIndex=-1;LoadAudio(false);UpdateProfileLabels();ShowPage(false);
                     Report("Готово! Выберите режим. Первое переключение нужно подтвердить.");
@@ -491,7 +495,7 @@ namespace GameSwitch {
         }
         void SmartSwitch(){
             if(busy)return;
-            try{if(pc==null||tv==null){QuickSetup();return;}var now=Displays.Capture();RunMode(now.SameTargets(tv)?0:cfg.LastTvMode,false);}
+            try{if(pc==null||tv==null){QuickSetup();return;}RefreshBindings(Discovery.Detect());var now=Displays.Capture();RunMode(now.SameTargets(tv)?0:cfg.LastTvMode,false);}
             catch(Exception ex){Report(ex.Message,true);}
         }
         void UpdateProfileLabels(){
@@ -501,12 +505,15 @@ namespace GameSwitch {
         void CaptureProfile(bool television){
             if(busy)return;
             try{
-                var snapshot=Displays.Capture();
+                var screens=Discovery.Detect();RefreshBindings(screens);var snapshot=Displays.Capture();
+                var known=Discovery.KnownTv(cfg,screens);
+                var tvCandidates=screens.Where(x=>snapshot.Targets.Contains(x.Id)&&(x==known||x.Score>=40||(tv!=null&&tv.Targets.Contains(x.Id)))).ToList();
+                if(!television&&tvCandidates.Count>0&&MessageBox.Show(this,"В текущем наборе экранов есть телевизор или похожий на него дисплей:\n"+String.Join("\n",tvCandidates.Select(x=>x.Name))+"\n\nWindows может видеть ТВ даже в режиме ожидания. Сохранить его в ПК-профиль? Для расширенного рабочего стола лучше использовать ПК + ТВ.","Проверьте состав ПК",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 if(television&&snapshot.Count!=1)throw new InvalidOperationException("Для ТВ-профиля оставьте только телевизор и отключите мониторы в Windows.");
                 if(snapshot.SharesTarget(television?pc:tv))throw new InvalidOperationException("Профили используют один и тот же дисплей. ПК должен содержать только мониторы, ТВ — только телевизор.");
-                if(MessageBox.Show(this,"Сохранить текущие активные дисплеи ("+snapshot.Count+") как "+(television?"ТВ":"ПК")+"?\n"+ScreenDetails(snapshot,Discovery.Detect()),"Профиль GameSwitch",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
-                snapshot.Save(television?Store.Tv:Store.Pc);
-                if(television){tv=snapshot;cfg.TvTrusted=false;}else{pc=snapshot;cfg.PcTrusted=false;}InvalidateCombinedIfNeeded();
+                if(MessageBox.Show(this,"Сохранить текущие активные дисплеи ("+snapshot.Count+") как "+(television?"ТВ":"ПК")+"?\n"+ScreenDetails(snapshot,screens),"Профиль GameSwitch",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+                Discovery.Remember(snapshot,screens);snapshot.Save(television?Store.Tv:Store.Pc);
+                if(television){tv=snapshot;cfg.TvTrusted=false;var picked=screens.FirstOrDefault(x=>snapshot.Targets.Contains(x.Id));if(picked!=null){cfg.TvName=picked.Name;cfg.TvIdentity=Discovery.IdentityMap(new[]{picked}).Values.FirstOrDefault();}}else{pc=snapshot;cfg.PcTrusted=false;}InvalidateCombinedIfNeeded();
                 Store.Save(cfg);UpdateProfileLabels();Report("Профиль сохранён. При первом переключении будет проверка изображения.");RefreshState();
             }catch(Exception ex){Report(ex.Message,true);}
         }
@@ -565,7 +572,7 @@ namespace GameSwitch {
             var names=new List<string>();
             for(int i=0;i<profile.Count;i++){
                 int off=i*DisplayProfile.PathSize;string id=BitConverter.ToString(profile.Paths,off+20,12);
-                var screen=screens.FirstOrDefault(x=>x.Id==id);string name=screen==null?"Экран недоступен":screen.Name;
+                var screen=screens.FirstOrDefault(x=>x.Id==id);string name=screen==null?"Экран недоступен":screen.Name;DisplayIdentity remembered;if(screen==null&&profile.Identities!=null&&profile.Identities.TryGetValue(id,out remembered))name=remembered.Name+" (ожидание)";
                 uint index=BitConverter.ToUInt32(profile.Paths,off+12);
                 if(index<(uint)(profile.Modes.Length/DisplayProfile.ModeSize)){
                     int m=(int)index*DisplayProfile.ModeSize;
@@ -580,15 +587,49 @@ namespace GameSwitch {
             }
             return String.Join(" / ",names.ToArray());
         }
+        DateTime nextScreenScan=DateTime.MinValue;
+        bool ProfileAvailable(DisplayProfile p,List<ScreenTarget> screens){
+            try{Dictionary<string,string> ids;return p!=null&&Object.ReferenceEquals(Discovery.Rebind(p,screens,out ids),p);}catch{return false;}
+        }
+        bool RefreshBinding(ref DisplayProfile profile,string file,List<ScreenTarget> screens,ref string primary){
+            if(profile==null)return false;
+            Dictionary<string,string> ids;var rebound=Discovery.Rebind(profile,screens,out ids);
+            if(rebound==null)return false;
+            bool upgraded=Discovery.Remember(rebound,screens);
+            if(Object.ReferenceEquals(profile,rebound)){if(upgraded)rebound.Save(file);return false;}
+            Displays.ValidateProfile(rebound);
+            rebound.Save(file);profile=rebound;
+            string mapped;if(primary!=null&&ids.TryGetValue(primary,out mapped))primary=mapped;
+            Store.Log("Display profile re-linked: "+System.IO.Path.GetFileName(file));
+            return true;
+        }
+        void RefreshBindings(List<ScreenTarget> screens){
+            if(screens.Count==0)return;
+            bool changed=false;string unused=null,main=cfg.CombinedPrimary;
+            try{if(RefreshBinding(ref pc,Store.Pc,screens,ref unused)){cfg.PcTrusted=false;changed=true;}}catch(Exception ex){Store.Log("PC re-link: "+ex.Message);}
+            try{if(RefreshBinding(ref tv,Store.Tv,screens,ref unused)){cfg.TvTrusted=false;changed=true;}}catch(Exception ex){Store.Log("TV re-link: "+ex.Message);}
+            try{if(RefreshBinding(ref combined,Store.Combined,screens,ref main)){cfg.CombinedTrusted=false;cfg.CombinedPrimary=main;changed=true;}}catch(Exception ex){Store.Log("Combined re-link: "+ex.Message);}
+            if(cfg.TvIdentity==null&&tv!=null&&tv.Count==1&&tv.Identities!=null){
+                DisplayIdentity identity;if(tv.Identities.TryGetValue(tv.Targets[0],out identity)&&(String.IsNullOrEmpty(cfg.TvName)||String.Equals(cfg.TvName,identity.Name,StringComparison.OrdinalIgnoreCase))){cfg.TvIdentity=identity;cfg.TvName=identity.Name;changed=true;}
+            }
+            foreach(var custom in cfg.CustomProfiles){
+                try{var old=custom.Snapshot();Dictionary<string,string> ids;var next=Discovery.Rebind(old,screens,out ids);
+                    if(next==null)continue;bool remembered=Discovery.Remember(next,screens);
+                    if(!Object.ReferenceEquals(old,next)){Displays.ValidateProfile(next);string mapped;if(custom.Primary!=null&&ids.TryGetValue(custom.Primary,out mapped))custom.Primary=mapped;custom.Paths=next.Paths;custom.Modes=next.Modes;remembered=true;}
+                    if(remembered){custom.Identities=next.Identities;changed=true;}
+                }catch(Exception ex){Store.Log("Custom re-link: "+ex.Message);}
+            }
+            if(changed){Store.Save(cfg);UpdateProfileLabels();}
+        }
         void RefreshState(){
             if(cards==null)return;
             try{
                 var p=Displays.Capture();AudioDevice a=null,mic=null;try{a=Audio.Default();}catch{}try{mic=Audio.Default(1);}catch{}
-                var screens=new List<ScreenTarget>();try{screens=Discovery.Detect();}catch{}
+                var screens=new List<ScreenTarget>();try{screens=Discovery.Detect();RefreshBindings(screens);}catch{}
                 var outputs=new List<AudioDevice>();var inputs=new List<AudioDevice>();try{outputs=Audio.List();inputs=Audio.List(1);}catch{}
                 var headset=outputs.FirstOrDefault(x=>x.Id==cfg.Headphones)??AudioHints.Guess(outputs,"hp",cfg.TvName,a==null?null:a.Id);
                 var autoMic=AudioHints.GuessMic(inputs,headset,mic==null?null:mic.Id);
-                bool isPc=p.SameTargets(pc),isTv=p.SameTargets(tv),isCombined=p.SameTargets(combined);
+                bool isPc=p.SameTargets(pc)&&ProfileAvailable(pc,screens),isTv=p.SameTargets(tv)&&ProfileAvailable(tv,screens),isCombined=p.SameTargets(combined)&&ProfileAvailable(combined,screens);
                 var activeCustom=cfg.CustomProfiles.FirstOrDefault(x=>{try{return p.SameDesktop(x.Snapshot());}catch{return false;}});
                 current.Text=activeCustom!=null?activeCustom.Name:isPc?"Рабочий стол":isTv?"Игра на телевизоре":isCombined?"ПК + ТВ":"Текущие дисплеи";
                 sub.Text=p.Count+" активных диспл.  •  "+(a==null?"звук недоступен":a.Name)+"  •  "+(mic==null?"микрофон не найден":mic.Name);
@@ -596,14 +637,14 @@ namespace GameSwitch {
                     var c=cards[i];int index=i==4?4:i==3?7:i;
                     c.Hotkey=KeyField.Format(cfg.Keys[index]);c.PadHotkey=cfg.PadEnabled?ControllerInput.Caption(cfg.Pads[index]):"Хоткеи отключены";
                     if(i==4){
-                        c.Ready=pc!=null&&tv!=null;c.Active=false;
+                        c.Ready=ProfileAvailable(pc,screens)&&ProfileAvailable(tv,screens);c.Active=false;
                         int next=isTv?0:cfg.LastTvMode;
                         c.Details="Следующий режим: "+cards[next].Title;
                         c.AudioText="Геймпад: "+(controllers==null?"Поиск…":controllers.Status);
                         c.MicText="Удержание: "+(cfg.PadHoldMs/1000.0).ToString("0.#")+" с";
                     }else{
                         var profile=ProfileFor(i);string outputId=OutputFor(i);
-                        bool found=profile!=null&&profile.Targets.All(x=>screens.Any(y=>y.Id==x));
+                        bool found=ProfileAvailable(profile,screens);
                         var output=outputs.FirstOrDefault(x=>x.Id==outputId);
                         string choice=cfg.Microphones[i];
                         c.Ready=pc!=null&&tv!=null&&found&&(output==null?String.IsNullOrEmpty(outputId):output.State==1||i==2);
@@ -635,6 +676,7 @@ namespace GameSwitch {
         }
         async void RunMode(int mode,bool emergency,CustomScreenProfile custom=null){
             if(!ReadyForSwitch(emergency))return;
+            try{RefreshBindings(Discovery.Detect());}catch(Exception ex){Report("Не удалось обновить экраны: "+ex.Message,true);return;}
             if(custom==null&&mode==3&&combined==null){ShowWindow();if(!ConfigureCombined())return;}
             busy=true;UpdateButtons();
             DisplayProfile before=null;string beforeAudio=null;
@@ -643,6 +685,7 @@ namespace GameSwitch {
             try{
               try{
                 var target=custom==null?ProfileFor(mode):custom.Snapshot();
+                if(!ProfileAvailable(target,Discovery.Detect()))throw new InvalidOperationException("Сохранённые экраны пока не найдены однозначно. Включите нужные дисплеи и повторите. Профиль не удалён.");
                 before=await Task.Run(()=>Displays.Capture());try{beforeAudio=Audio.Default().Id;}catch{}
                 bool wasTv=before.SameTargets(tv);
                 if((mode==1||mode==2)&&!wasTv&&cfg.Steam)CaptureSteamWindow();
@@ -667,7 +710,7 @@ namespace GameSwitch {
                         if(confirm.ShowDialog()!=DialogResult.OK){confirm.Dispose();confirm=null;throw new OperationCanceledException("Проверка отменена. Возвращаем дисплеи.");}
                         confirm.Dispose();confirm=null;
                     }
-                    if(!emergency){var actual=Displays.Capture();if(custom==null)SaveActualProfile(mode,actual);else{custom.Paths=actual.Paths;custom.Modes=actual.Modes;Store.Save(cfg);}}
+                    if(!emergency){var actual=Displays.Capture();if(custom==null)SaveActualProfile(mode,actual);else{Discovery.Remember(actual,Discovery.Detect());custom.Paths=actual.Paths;custom.Modes=actual.Modes;custom.Identities=actual.Identities;Store.Save(cfg);}}
                 }
                 if(same&&target.Modes.Length==0)SaveActualProfile(mode,Displays.Capture());
                 if(hasPending){File.Delete(Store.Pending);hasPending=false;}
@@ -743,3 +786,4 @@ namespace GameSwitch {
         }
     }
 }
+

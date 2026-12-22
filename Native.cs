@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -11,6 +11,7 @@ namespace GameSwitch {
     internal sealed class DisplayProfile {
         public const int PathSize = 72, ModeSize = 64;
         public byte[] Paths, Modes;
+        public Dictionary<string,DisplayIdentity> Identities;
         public int Count { get { return Paths.Length / PathSize; } }
         public string[] Targets {
             get {
@@ -44,12 +45,22 @@ namespace GameSwitch {
             return other != null && Targets.Intersect(other.Targets).Any();
         }
         public void Save(string path) {
+            // Bind metadata to the exact binary snapshot; older releases can still read it.
+            if(Identities==null)try{Discovery.Remember(this,Discovery.Detect());}catch{}
+
             Store.Atomic(path, stream => {
                 using (var w = new BinaryWriter(stream, System.Text.Encoding.UTF8, true)) {
                     w.Write(0x47535731); w.Write(Paths.Length); w.Write(Paths);
                     w.Write(Modes.Length); w.Write(Modes);
                 }
             });
+            if(Identities!=null&&Identities.Count>0){
+                string metadata=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new ScreenMetadata{Hash=Fingerprint(),Identities=Identities});
+                Store.Atomic(path+".identity.json",f=>{var b=System.Text.Encoding.UTF8.GetBytes(metadata);f.Write(b,0,b.Length);});
+            }
+        }
+        string Fingerprint(){
+            using(var sha=System.Security.Cryptography.SHA256.Create())return Convert.ToBase64String(sha.ComputeHash(Paths.Concat(Modes).ToArray()));
         }
         public static DisplayProfile Load(string path) {
             if (!File.Exists(path)) return null;
@@ -63,7 +74,12 @@ namespace GameSwitch {
                 byte[] modes = r.ReadBytes(m);
                 if (paths.Length != p || modes.Length != m || r.BaseStream.Position != r.BaseStream.Length)
                     throw new InvalidDataException("Профиль неполный.");
-                return new DisplayProfile { Paths = paths, Modes = modes };
+                var result=new DisplayProfile { Paths = paths, Modes = modes };
+                try{if(File.Exists(path+".identity.json")){
+                    var meta=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<ScreenMetadata>(File.ReadAllText(path+".identity.json"));
+                    if(meta!=null&&meta.Hash==result.Fingerprint())result.Identities=meta.Identities;
+                }}catch(Exception ex){Store.Log("Screen identity: "+ex.Message);}
+                return result;
             }
         }
     }
@@ -95,6 +111,17 @@ namespace GameSwitch {
                 } finally { if (bp != IntPtr.Zero) Marshal.FreeHGlobal(bp); if (bm != IntPtr.Zero) Marshal.FreeHGlobal(bm); }
             }
             throw new InvalidOperationException("Конфигурация меняется. Повторите через несколько секунд.");
+        }
+        public static void ValidateProfile(DisplayProfile profile){
+            IntPtr p=IntPtr.Zero,m=IntPtr.Zero;
+            try{
+                p=Marshal.AllocHGlobal(profile.Paths.Length);Marshal.Copy(profile.Paths,0,p,profile.Paths.Length);
+                if(profile.Modes.Length>0){m=Marshal.AllocHGlobal(profile.Modes.Length);Marshal.Copy(profile.Modes,0,m,profile.Modes.Length);}
+                uint np=(uint)profile.Count,nm=(uint)(profile.Modes.Length/DisplayProfile.ModeSize);
+                int rc=SetDisplayConfig(np,p,nm,m,(nm==0?0x10u:SUPPLIED)|VALIDATE);
+                if(rc!=0&&nm==0)rc=SetDisplayConfig(np,p,nm,m,SUPPLIED|0x400|VALIDATE);
+                if(rc!=0)throw new Win32Exception(rc,"Windows не подтвердила новый путь дисплея (код "+rc+").");
+            }finally{if(p!=IntPtr.Zero)Marshal.FreeHGlobal(p);if(m!=IntPtr.Zero)Marshal.FreeHGlobal(m);}
         }
         public static void Apply(DisplayProfile profile) {
             if (profile == null) throw new InvalidOperationException("Сначала сохраните профиль.");
@@ -243,3 +270,4 @@ namespace GameSwitch {
         }
     }
 }
+
