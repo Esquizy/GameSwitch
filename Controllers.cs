@@ -7,14 +7,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 namespace GameSwitch {
-    internal sealed class MenuFocusGate {
-        DateTime? since;
-        public bool Update(bool foreground,DateTime now){
-            if(!foreground){since=null;return false;}
-            if(!since.HasValue||now<since.Value)since=now;
-            return (now-since.Value).TotalMilliseconds>=400;
-        }
-    }
     internal sealed class MenuInputGate {
         bool ready;int pending;
         public void Reset(){ready=false;pending=0;}
@@ -63,7 +55,7 @@ namespace GameSwitch {
         [DllImport("hid.dll")] static extern int HidP_GetUsageValue(int type,ushort page,ushort collection,ushort usage,out uint value,IntPtr preparsed,byte[] report,uint reportLength);
         sealed class State {
             public string Device, Name;public ulong Mask;public DateTime Since,Last,PressedAt;
-            public bool Armed,Fired;public int Nav,PreviousNav;
+            public bool Armed,Fired;public int Nav,PreviousNav;public readonly MenuInputGate MenuGate=new MenuInputGate();
         }
         sealed class HidDevice {
             public IntPtr Preparsed;public string Device,Name;
@@ -195,10 +187,18 @@ namespace GameSwitch {
             return b.Label??DescribeBinding(b.Device,b.Buttons);
         }
         public string LiveButtons {get{return String.Join(" · ",states.Values.Where(x=>x.Mask!=0).Select(x=>DescribeBinding(x.Device,x.Mask,x.Name)).Distinct().ToArray());}}
-        readonly MenuInputGate menuGate=new MenuInputGate();
-        public bool MenuNeutral {get{return states.Values.All(s=>s.Mask==0&&s.Nav==0);}}
-        public void ResetMenu(){menuGate.Reset();foreach(var s in states.Values)s.PreviousNav=s.Nav;}
-        public int MenuAction(){int action=0;foreach(var s in states.Values){if(s.PreviousNav==0&&s.Nav!=0)action=s.Nav;s.PreviousNav=s.Nav;}return menuGate.Update(MenuNeutral,action);}
+        internal static bool MenuDevice(string device){return device=="XINPUT"||(!String.IsNullOrEmpty(device)&&device.StartsWith("HID:054C:",StringComparison.OrdinalIgnoreCase));}
+        public bool MenuNeutral {get{return states.Values.Where(s=>MenuDevice(s.Device)).All(s=>s.Mask==0&&s.Nav==0);}}
+        public void ResetMenu(){foreach(var s in states.Values){s.MenuGate.Reset();s.PreviousNav=s.Nav;}}
+        public int MenuAction(){
+            int action=0;
+            foreach(var s in states.Values.Where(s=>MenuDevice(s.Device))){
+                int edge=s.PreviousNav==0&&s.Nav!=0?s.Nav:0;s.PreviousNav=s.Nav;
+                int next=s.MenuGate.Update(s.Mask==0&&s.Nav==0,edge);
+                if(next!=0&&(action==0||next>=3))action=next;
+            }
+            return action;
+        }
         public void Reset(){foreach(var s in states.Values){s.Armed=s.Mask==0;s.Fired=false;}}
         public PadBinding Learn(int holdMs){
             var now=DateTime.UtcNow;

@@ -544,7 +544,7 @@ namespace GameSwitch {
                 }
                 if(!cfg.PadEnabled){controllers.Reset();return;}
                 if(busy||menuTransition){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
-                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}if(!quickMenu.ControllerReady(GetForegroundWindow()==quickMenu.Handle)){controllers.ResetMenu();return;}int nav=controllers.MenuAction();if(nav!=0)quickMenu.Navigate(nav);return;}
+                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(nav!=0){if(VersionInfo.IsDev)Store.Log("Quick menu input="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
                 if(fields.Any(f=>f.Focused)){controllers.Reset();return;}
                 int action=controllers.Action(cfg.Pads,cfg.PadHoldMs);
                 if(action>=0){DispatchPadAction(action);return;}

@@ -11,23 +11,20 @@ using System.Windows.Forms;
 
 namespace GameSwitch {
     internal sealed class QuickMenu : Form {
-        readonly List<Button> buttons=new List<Button>();int selected;bool activated;readonly Label inputHint;readonly MenuFocusGate focusGate=new MenuFocusGate();
+        readonly List<Button> buttons=new List<Button>();readonly Action<int> chooseAction;int selected;bool choosing;
         public QuickMenu(string[] labels,Action<int> action,string heading="Быстрое меню"){
+            chooseAction=action;
             Text="GameSwitch · Быстрое меню";BackColor=Theme.Bg;ForeColor=Theme.Ink;Font=Theme.Font(12);FormBorderStyle=FormBorderStyle.None;TopMost=true;ShowInTaskbar=false;KeyPreview=true;
             var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(23),FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
-            flow.Controls.Add(Theme.Label(heading,22,true));inputHint=Theme.Label("Активация меню…",10,false,Theme.Sub);flow.Controls.Add(inputHint);
-            for(int i=0;i<labels.Length;i++){int j=i;var b=Theme.Button(labels[i]);b.Width=365;b.Height=36;b.Click+=(s,e)=>{action(j);Close();};buttons.Add(b);flow.Controls.Add(b);}
+            flow.Controls.Add(Theme.Label(heading,22,true));flow.Controls.Add(Theme.Label("↑ ↓  Выбор   ·   A / ×  ОК   ·   B / ○  Назад",10,false,Theme.Sub));
+            for(int i=0;i<labels.Length;i++){int j=i;var b=Theme.Button(labels[i]);b.Width=365;b.Height=36;b.Click+=(s,e)=>Choose(j);buttons.Add(b);flow.Controls.Add(b);}
             Controls.Add(flow);ClientSize=new Size(420,Math.Min(620,100+labels.Length*43));StartPosition=FormStartPosition.Manual;var area=Screen.PrimaryScreen.WorkingArea;Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
-            Activated+=(s,e)=>{activated=true;};Deactivate+=(s,e)=>{if(activated&&!IsDisposed&&!Disposing)Close();};Shown+=(s,e)=>Highlight();KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){Close();e.Handled=true;}else if(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down){Navigate(e.KeyCode==Keys.Up?1:2);e.Handled=true;}else if(e.KeyCode==Keys.Enter){Navigate(3);e.Handled=true;}};
+            Shown+=(s,e)=>Highlight();KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){Close();e.Handled=true;}else if(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down){Navigate(e.KeyCode==Keys.Up?1:2);e.Handled=true;}else if(e.KeyCode==Keys.Enter){Navigate(3);e.Handled=true;}};
         }
-        public bool ControllerReady(bool foreground){
-            bool ready=focusGate.Update(foreground,DateTime.UtcNow);
-            string hint=ready?"↑ ↓  Выбор   ·   A / ×  ОК   ·   B / ○  Назад":foreground?"Активация меню…":"Нажмите на меню для активации";
-            if(inputHint.Text!=hint)inputHint.Text=hint;
-            return ready;
-        }
+        // Controller commands must work even when Windows denies keyboard focus.
+        void Choose(int index){if(choosing||IsDisposed||Disposing)return;choosing=true;chooseAction(index);Close();}
         void Highlight(){for(int i=0;i<buttons.Count;i++){buttons[i].BackColor=i==selected?Theme.Accent:Theme.Panel;buttons[i].ForeColor=i==selected?Theme.Bg:Theme.Ink;}buttons[selected].Focus();}
-        public void Navigate(int n){if(IsDisposed)return;if(n==4){Close();return;}if(n==3){buttons[selected].PerformClick();return;}selected=(selected+(n==1?-1:1)+buttons.Count)%buttons.Count;Highlight();}
+        public void Navigate(int n){if(IsDisposed)return;if(n==4){Close();return;}if(n==3){Choose(selected);return;}selected=(selected+(n==1?-1:1)+buttons.Count)%buttons.Count;Highlight();}
     }
     internal sealed class ProfileBackup {
         public Config Settings {get;set;}
@@ -245,7 +242,7 @@ namespace GameSwitch {
             if(popup.IsDisposed)return;
             bool focused=GetForegroundWindow()==popup.Handle;
             Store.Log("Quick menu foreground="+focused+" previous="+ProcessNameFor(original)+" current="+ProcessNameFor(GetForegroundWindow()));
-            if(!focused)Report("Для управления геймпадом активируйте быстрое меню.",true);
+            if(!focused)Store.Log("Quick menu: foreground refused; controller navigation remains available.");
         }
         async Task<bool> WaitMenuRelease(){
             // Require a stable neutral state, including the opening chord and D-pad.

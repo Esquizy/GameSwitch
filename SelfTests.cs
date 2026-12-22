@@ -152,9 +152,14 @@ namespace GameSwitch {
                 Assert(gate.Update(false,1)==1&&gate.Update(false,0)==0&&gate.Update(true,0)==0,"menu navigation on edge");
                 Assert(gate.Update(false,3)==0&&gate.Update(false,2)==0&&gate.Update(true,0)==3&&gate.Update(true,0)==0,"confirm once on full release");
                 Assert(gate.Update(false,4)==0&&gate.Update(true,0)==4,"cancel on release");
-                var focusGate=new MenuFocusGate();var now=DateTime.UtcNow;
-                Assert(!focusGate.Update(false,now)&&!focusGate.Update(true,now)&&!focusGate.Update(true,now.AddMilliseconds(399))&&focusGate.Update(true,now.AddMilliseconds(400)),"menu waits for stable foreground");
-                Assert(!focusGate.Update(false,now.AddMilliseconds(450))&&!focusGate.Update(true,now.AddMilliseconds(500))&&focusGate.Update(true,now.AddMilliseconds(900)),"focus loss resets readiness");
+                var otherGate=new MenuInputGate();otherGate.Reset();gate.Reset();
+                Assert(otherGate.Update(false,3)==0&&gate.Update(true,0)==0&&gate.Update(false,2)==2,"held secondary controller does not block navigation");
+                Assert(ControllerInput.MenuDevice("XINPUT")&&ControllerInput.MenuDevice("HID:054C:0CE6")&&!ControllerInput.MenuDevice("HID:1234:5678"),"ignore unrelated HID in menu release");
+                int selected=-1;
+                using(var popup=new QuickMenu(new[]{"PC","TV"},i=>selected=i)){
+                    popup.Navigate(2);popup.Navigate(3);
+                    Assert(selected==1,"quick menu selects without window focus or native button activation");
+                }
                 TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 TestTrayLaunch(false);TestTrayLaunch(true);
