@@ -42,5 +42,10 @@ jobs:
             Write-Host "Release $tag already exists; published executables are immutable."
             exit 0
           }
-          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title "GameSwitch $tag" --notes-file CHANGELOG.md
+          $history = Get-Content CHANGELOG.md -Raw -Encoding UTF8
+          $sections = [regex]::Split($history, "(?m)^## ")
+          $notes = $sections | Where-Object { $_ -match ("^" + [regex]::Escape($version) + "(?:\s|$)") } | Select-Object -First 1
+          if (-not $notes) { throw "Add a consolidated stable changelog section for $version" }
+          Set-Content -Path release-notes.md -Value ("## " + $notes.Trim()) -Encoding UTF8
+          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title "GameSwitch $tag" --notes-file release-notes.md
           if ($LASTEXITCODE -ne 0) { throw 'Release failed' }

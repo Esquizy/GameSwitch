@@ -22,6 +22,8 @@ namespace GameSwitch {
     internal sealed class Config {
         public DisplayIdentity TvIdentity {get;set;}
         public int StartupDelay {get;set;}
+        public bool ExtraModes {get;set;}
+        public bool HolidayEffects {get;set;}
         public string Headphones { get; set; }
         public string TvAudio { get; set; }
         public bool Steam { get; set; }
@@ -50,7 +52,7 @@ namespace GameSwitch {
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
         public List<CustomScreenProfile> CustomProfiles {get;set;}
-        public Config() { StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Pads[4]=ControllerInput.DefaultQuickBinding(); Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
+        public Config() { HolidayEffects=true; StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Pads[4]=ControllerInput.DefaultQuickBinding(); Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -100,7 +102,7 @@ namespace GameSwitch {
             Atomic(Settings, f => { var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(c)); f.Write(b,0,b.Length); });
         }
         public static void Log(string message) {
-            try { lock (LogLock) { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root,"GameSwitch.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine, Encoding.UTF8); } } catch { }
+            try { lock (LogLock) { Directory.CreateDirectory(Root); string log=Path.Combine(Root,"GameSwitch.log");if(File.Exists(log)&&new FileInfo(log).Length>2*1024*1024){string old=log+".old";if(File.Exists(old))File.Delete(old);File.Move(log,old);}File.AppendAllText(log, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + message + Environment.NewLine, Encoding.UTF8); } } catch { }
         }
     }
     internal static class Program {
@@ -110,6 +112,7 @@ namespace GameSwitch {
             SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.ThreadException+=(s,e)=>{Store.Log("UI exception: "+e.Exception);MessageBox.Show(e.Exception.Message,"GameSwitch: ошибка",MessageBoxButtons.OK,MessageBoxIcon.Warning);};AppDomain.CurrentDomain.UnhandledException+=(s,e)=>Store.Log("Fatal: "+e.ExceptionObject);
             if(args.Length>0&&args[0]=="--apply-update"){Updates.Apply(args);return;}
             if (args.Length != 0 && args[0] == "--restore-pc") {
                 bool recoveryOwner;
@@ -135,4 +138,5 @@ namespace GameSwitch {
         }
     }
 }
+
 

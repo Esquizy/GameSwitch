@@ -79,6 +79,9 @@ namespace GameSwitch {
                 var blank=new Config{Pads=new PadBinding[8]};Store.Normalize(blank);Assert(blank.Pads.All(x=>x==null),"cleared controller hotkeys stay cleared");
                 var freshRoundtrip=ser.Deserialize<Config>(ser.Serialize(freshConfig));Assert(ControllerInput.Matches(freshRoundtrip.Pads[4],"XINPUT",0x330),"default chord config roundtrip");
                 Assert(new Config().PadHoldMs==2000&&new Config().Microphones.All(x=>x=="auto"),"new default settings");
+                Assert(HolidayPanel.InSeason(new DateTime(2026,12,25))&&HolidayPanel.InSeason(new DateTime(2027,1,7))&&!HolidayPanel.InSeason(new DateTime(2027,1,15)),"season dates");
+                var portable=new PortableSettings{Format=2,Settings=new Config(),MonitorCount=2,Custom=new List<PortableMode>{new PortableMode{Name="TV",Screens=new[]{"tv"}}}};
+                var parsed=ser.Deserialize<PortableSettings>(ser.Serialize(portable));Assert(parsed.Format==2&&parsed.MonitorCount==2&&parsed.Custom[0].Screens[0]=="tv"&&!parsed.Settings.ExtraModes,"portable profile roundtrip");
                 TestDropDown();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
@@ -86,4 +89,5 @@ namespace GameSwitch {
         }
     }
 }
+
 

@@ -33,12 +33,23 @@ namespace GameSwitch {
         readonly Dictionary<string,State> states=new Dictionary<string,State>();
         readonly Dictionary<IntPtr,HidDevice> hids=new Dictionary<IntPtr,HidDevice>();
         bool xinput=true;
+        public bool Testing {get;set;}
+        readonly Dictionary<string,string> testLast=new Dictionary<string,string>();
+        readonly Dictionary<string,DateTime> rawTimes=new Dictionary<string,DateTime>();
+        readonly List<string> testLines=new List<string>();
+        public string TestTrace {get{return String.Join(Environment.NewLine,testLines.ToArray());}}
+        public void StartTest(){testLast.Clear();rawTimes.Clear();testLines.Clear();Testing=true;}
+        void Trace(string key,string value){
+            if(!Testing||!VersionInfo.IsDev)return;if(key.StartsWith("Raw HID")){DateTime last;if(rawTimes.TryGetValue(key,out last)&&(DateTime.UtcNow-last).TotalMilliseconds<100)return;rawTimes[key]=DateTime.UtcNow;}string previous;if(testLast.TryGetValue(key,out previous)&&previous==value)return;testLast[key]=value;
+            string line=DateTime.Now.ToString("HH:mm:ss.fff")+" "+key+" "+value;testLines.Add(line);if(testLines.Count>200)testLines.RemoveAt(0);Store.Log("Pad test "+line);
+        }
         public bool RawAvailable {get;private set;}
         public string Status {get;private set;}
         public ControllerInput(IntPtr hwnd){
             RawAvailable=RegisterRawInputDevices(new[]{new RawDevice{Page=1,Usage=4,Flags=0x2100,Target=hwnd},new RawDevice{Page=1,Usage=5,Flags=0x2100,Target=hwnd}},2,(uint)Marshal.SizeOf(typeof(RawDevice)));
         }
         void Set(string key,string device,string name,ulong mask,int nav=0){
+            Trace(key+" "+device,"mask=0x"+mask.ToString("X")+" "+DescribeBinding(device,mask,name));
             State s;
             if(!states.TryGetValue(key,out s)){s=new State{Device=device,Name=name,Since=DateTime.UtcNow,Armed=mask==0};states.Add(key,s);}
             if(s.Mask!=mask){s.Mask=mask;s.Since=DateTime.UtcNow;}
@@ -77,12 +88,14 @@ namespace GameSwitch {
             var p=Marshal.AllocHGlobal((int)size);
             try{
                 if(GetRawInputData(lparam,0x10000003,p,ref size,header)==0xffffffff||Marshal.ReadInt32(p)!=2)return;
-                IntPtr h=Marshal.ReadIntPtr(p,8);var d=Open(h);if(d==null)return;
+                IntPtr h=Marshal.ReadIntPtr(p,8);var d=Open(h);if(d==null&&!Testing)return;
                 int len=Marshal.ReadInt32(p,(int)header), count=Marshal.ReadInt32(p,(int)header+4);
                 if(len<=0||count<=0||((long)len*count+header+8)>size)return;
                 var report=new byte[len];var usages=new ushort[128];
                 for(int i=0;i<count;i++){
                     Marshal.Copy(IntPtr.Add(p,(int)header+8+i*len),report,0,len);
+                    if(Testing)Trace("Raw HID "+(d==null?"XInput/unknown "+h.ToInt64():d.Device),BitConverter.ToString(report,0,Math.Min(report.Length,96)));
+                    if(d==null)continue;
                     uint n=(uint)usages.Length;
                     if(HidP_GetUsages(0,9,0,usages,ref n,d.Preparsed,report,(uint)len)!=0x00110000)continue;
                     ulong mask=0;for(int j=0;j<(int)n&&j<usages.Length;j++)if(usages[j]>=1&&usages[j]<=64)mask|=1UL<<(usages[j]-1);
@@ -166,3 +179,4 @@ namespace GameSwitch {
         }
     }
 }
+

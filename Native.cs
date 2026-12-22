@@ -246,11 +246,13 @@ namespace GameSwitch {
             finally { Release(d); Release(e); }
         }
         public static void Set(string id) { SetEndpoint(id,0); }
+        public static void SetAvailable(string id){SetEndpoint(id,0,1);}
         public static void SetInput(string id) { SetEndpoint(id,1); }
-        static void SetEndpoint(string id,int flow) {
+        static void SetEndpoint(string id,int flow,int attempts=12) {
+            var watch=System.Diagnostics.Stopwatch.StartNew();if(VersionInfo.IsDev)Store.Log("Audio start flow="+flow+" id="+id+" attempts="+attempts);
             if (String.IsNullOrWhiteSpace(id)) throw new InvalidOperationException("Выберите устройство звука в настройках.");
             Exception last = null;
-            for (int tries = 0; tries < 12; ++tries) {
+            for (int tries = 0; tries < attempts; ++tries) {
                 IMMDeviceEnumerator e = null; IMMDevice d = null; IPolicyConfig policy = null;
                 try {
                     e = Enumerator(); Check(e.GetDevice(id, out d));
@@ -260,14 +262,15 @@ namespace GameSwitch {
                     // Console and multimedia; communication stays untouched to preserve voice chat routing.
                     Check(policy.SetDefaultEndpoint(id, 0)); Check(policy.SetDefaultEndpoint(id, 1));
                     if(flow==1)Check(policy.SetDefaultEndpoint(id, 2));
-                    if (Default(flow).Id == id && (flow==0||Default(flow,2).Id==id)) return;
+                    if (Default(flow).Id == id && (flow==0||Default(flow,2).Id==id)){if(VersionInfo.IsDev)Store.Log("Audio OK flow="+flow+" elapsed="+watch.ElapsedMilliseconds+"ms");return;}
                     last = new InvalidOperationException("Windows не подтвердила смену звука.");
-                } catch (Exception ex) { last = ex; }
+                } catch (Exception ex) { last = ex;if(VersionInfo.IsDev)Store.Log("Audio attempt "+(tries+1)+": "+ex.Message); }
                 finally { Release(policy); Release(d); Release(e); }
-                Thread.Sleep(500);
+                if(tries+1<attempts)Thread.Sleep(500);
             }
             throw new InvalidOperationException("Не удалось переключить звук: " + (last == null ? "устройство недоступно" : last.Message));
         }
     }
 }
+
 
