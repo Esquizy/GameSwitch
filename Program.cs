@@ -20,6 +20,10 @@ namespace GameSwitch {
         public Dictionary<string,DisplayIdentity> Identities {get;set;}
     }
     internal sealed class Config {
+        public string LastUpdateCheckUtc {get;set;}
+        public string LastUpdateResult {get;set;}
+        public string LastNotifiedTag {get;set;}
+        public List<PadRemap> Remaps {get;set;}
         public DisplayIdentity TvIdentity {get;set;}
         public int StartupDelay {get;set;}
         public bool ExtraModes {get;set;}
@@ -52,7 +56,7 @@ namespace GameSwitch {
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
         public List<CustomScreenProfile> CustomProfiles {get;set;}
-        public Config() { HolidayEffects=true; StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Pads[4]=ControllerInput.DefaultQuickBinding(); Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
+        public Config() { Remaps=new List<PadRemap>(); HolidayEffects=true; StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Pads[4]=ControllerInput.DefaultQuickBinding(); Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -84,6 +88,7 @@ namespace GameSwitch {
             var keys=c.Keys; c.Keys=(int[])defaults.Keys.Clone();
             if(keys!=null)Array.Copy(keys,c.Keys,Math.Min(keys.Length,8));
             var pads=c.Pads;c.Pads=new PadBinding[8];if(pads!=null)Array.Copy(pads,c.Pads,Math.Min(pads.Length,8));
+            c.Remaps=(c.Remaps??new List<PadRemap>()).Where(PadRemap.Valid).GroupBy(x=>x.Binding.Device+":"+x.Binding.Buttons).Select(x=>x.First()).Take(32).ToList();
             var oldOutputs=c.Outputs;c.Outputs=new string[4];if(oldOutputs!=null)Array.Copy(oldOutputs,c.Outputs,Math.Min(4,oldOutputs.Length));
             var oldMics=c.Microphones;c.Microphones=new[]{"auto","auto","auto","auto"};if(oldMics!=null)Array.Copy(oldMics,c.Microphones,Math.Min(4,oldMics.Length));
             for(int i=0;i<4;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";
@@ -138,5 +143,6 @@ namespace GameSwitch {
         }
     }
 }
+
 
 

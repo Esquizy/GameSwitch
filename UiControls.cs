@@ -5,8 +5,41 @@ using System.Windows.Forms;
 using System.Drawing.Drawing2D;
 
 namespace GameSwitch {
+    internal class RoundedButton : Button {
+        bool hover,pressed;
+        public RoundedButton(){
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+            MouseEnter+=(s,e)=>{hover=true;Invalidate();};MouseLeave+=(s,e)=>{hover=false;pressed=false;Invalidate();};
+            MouseDown+=(s,e)=>{pressed=e.Button==MouseButtons.Left;Invalidate();};MouseUp+=(s,e)=>{pressed=false;Invalidate();};
+            GotFocus+=(s,e)=>Invalidate();LostFocus+=(s,e)=>{pressed=false;Invalidate();};
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;g.Clear(Parent==null?Theme.Bg:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+            if(Width<4||Height<4)return;
+            var bg=BackColor;
+            if(Enabled&&hover)bg=FlatAppearance.MouseOverBackColor.IsEmpty?ControlPaint.Light(bg,.12f):FlatAppearance.MouseOverBackColor;
+            if(Enabled&&pressed)bg=ControlPaint.Dark(bg,.08f);
+            using(var path=Theme.Rounded(new Rectangle(1,1,Width-3,Height-3),10))
+            using(var brush=new SolidBrush(bg))
+            using(var pen=new Pen(Focused?Theme.Accent:FlatAppearance.BorderColor.IsEmpty?Theme.Edge:FlatAppearance.BorderColor)){
+                g.FillPath(brush,path);if(FlatAppearance.BorderSize>0||Focused)g.DrawPath(pen,path);
+            }
+            var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
+            flags|=TextAlign==ContentAlignment.MiddleLeft||TextAlign==ContentAlignment.TopLeft||TextAlign==ContentAlignment.BottomLeft?TextFormatFlags.Left:TextAlign==ContentAlignment.MiddleRight?TextFormatFlags.Right:TextFormatFlags.HorizontalCenter;
+            TextRenderer.DrawText(g,Text,Font,new Rectangle(8,0,Math.Max(1,Width-16),Height),Enabled?ForeColor:Theme.Sub,flags);
+        }
+    }
+    internal sealed class RemapKeyButton : RoundedButton {
+        public event Action<int> Captured;
+        protected override bool ProcessCmdKey(ref Message msg,Keys data){
+            Keys key=data&Keys.KeyCode;
+            if(key==Keys.Tab)return base.ProcessCmdKey(ref msg,data);
+            if(Captured!=null)Captured((int)key);
+            return true;
+        }
+    }
     internal sealed class DarkRenderer : ToolStripProfessionalRenderer {
-        public DarkRenderer():base(new Palette()){RoundedEdges=false;}
+        public DarkRenderer():base(new Palette()){RoundedEdges=true;}
         sealed class Palette:ProfessionalColorTable {
             public override Color ToolStripDropDownBackground {get{return Theme.Panel;}}
             public override Color ImageMarginGradientBegin {get{return Theme.Panel;}}
@@ -35,7 +68,7 @@ namespace GameSwitch {
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.Clear(Parent==null?Theme.Bg:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
             if(Width<10||Height<10)return;
-            using(var path=Theme.Rounded(new Rectangle(0,0,Width-1,Height-1),6))
+            using(var path=Theme.Rounded(new Rectangle(0,0,Width-1,Height-1),9))
             using(var b=new SolidBrush(Theme.Panel))using(var p=new Pen(Focused?Theme.Accent:Theme.Edge)){g.FillPath(b,path);g.DrawPath(p,path);}
             TextRenderer.DrawText(g,SelectedItem==null?"Выберите устройство":SelectedItem.ToString(),Font,new Rectangle(10,0,Width-38,Height),SelectedItem==null?Theme.Sub:Theme.Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
             using(var p=new Pen(Theme.Accent,2)){int x=Width-17,y=Height/2;g.DrawLines(p,new[]{new Point(x-4,y-2),new Point(x,y+2),new Point(x+4,y-2)});}
@@ -89,7 +122,7 @@ namespace GameSwitch {
         public event EventHandler ValueChanged;
         public int Value{get{return value;}set{int n=Math.Max(Minimum,Math.Min(Maximum,value));if(n==this.value)return;this.value=n;Invalidate();if(ValueChanged!=null)ValueChanged(this,EventArgs.Empty);}}
         public DarkSlider(){Height=34;Width=300;Minimum=1;Maximum=15;Step=1;Scale=1;TabStop=true;Cursor=Cursors.Hand;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable,true);}
-        protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Parent==null?Theme.Bg:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;int w=Math.Max(1,Width-90),x=12+(int)((double)(Value-Minimum)/Math.Max(1,Maximum-Minimum)*w),y=Height/2;using(var p=new Pen(Theme.Edge,5))g.DrawLine(p,12,y,12+w,y);using(var p=new Pen(Theme.Accent,5))g.DrawLine(p,12,y,x,y);using(var b=new SolidBrush(Theme.Accent))g.FillEllipse(b,x-7,y-7,14,14);TextRenderer.DrawText(g,(Value*Scale).ToString("0.#")+" с",Theme.Font(10,true),new Rectangle(Width-65,0,65,Height),Theme.Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.Right);}
+        protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Parent==null?Theme.Bg:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;int w=Math.Max(1,Width-90),x=12+(int)((double)(Value-Minimum)/Math.Max(1,Maximum-Minimum)*w),y=Height/2;using(var p=new Pen(Theme.Edge,5)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,12,y,12+w,y);}using(var p=new Pen(Theme.Accent,5)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,12,y,x,y);}using(var b=new SolidBrush(Theme.Accent))g.FillEllipse(b,x-7,y-7,14,14);TextRenderer.DrawText(g,(Value*Scale).ToString("0.#")+" с",Theme.Font(10,true),new Rectangle(Width-65,0,65,Height),Theme.Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.Right);}
         void Pick(int x){int n=Minimum+(int)Math.Round((double)(x-12)/Math.Max(1,Width-90)*(Maximum-Minimum)/Step)*Step;Value=n;}
         protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left){Focus();Capture=true;Pick(e.X);}}
         protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(Capture)Pick(e.X);}
@@ -98,3 +131,4 @@ namespace GameSwitch {
         protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(e.KeyCode==Keys.Left)Value-=Step;if(e.KeyCode==Keys.Right)Value+=Step;}
     }
 }
+

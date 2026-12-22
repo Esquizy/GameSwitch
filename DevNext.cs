@@ -79,16 +79,47 @@ namespace GameSwitch {
             try{
                 using(var f=new Form{Text="GameSwitch DEV · Тест геймпада",ClientSize=new Size(780,550),MinimumSize=new Size(650,450),StartPosition=FormStartPosition.CenterParent,BackColor=Theme.Bg,ForeColor=Theme.Ink})
                 using(var timer=new Timer{Interval=120}){
-                    var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=1,RowCount=5};
-                    layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,53));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,50));
+                    var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=1,RowCount=6};
+                    layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,53));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,48));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,50));
                     layout.Controls.Add(Theme.Label("Тест дополнительных кнопок",18,true),0,0);
                     var hint=Theme.Label("Нажимай C, Z, M1–M4 по одной и отпускай. Обычные хоткеи временно отключены. Если сигнал не меняется — Windows может не видеть эту кнопку отдельно.",10,false,Theme.Sub);hint.AutoSize=false;hint.Dock=DockStyle.Fill;layout.Controls.Add(hint,0,1);
                     var live=Theme.Label("Ожидание…",11,true);live.Dock=DockStyle.Fill;live.AutoSize=false;layout.Controls.Add(live,0,2);
                     var trace=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=new Font("Consolas",10)};layout.Controls.Add(trace,0,3);
-                    var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill};var clear=Theme.Button("Очистить тест");clear.Width=160;clear.Click+=(s,e)=>controllers.StartTest();buttons.Controls.Add(clear);var save=Theme.Button("Экспорт логов");save.Width=160;save.Click+=(s,e)=>ExportLogs();buttons.Controls.Add(save);var close=Theme.Button("Закрыть");close.Width=120;close.Click+=(s,e)=>f.Close();buttons.Controls.Add(close);layout.Controls.Add(buttons,0,4);f.Controls.Add(layout);
-                    timer.Tick+=(s,e)=>{live.Text=controllers.Status+"\n"+controllers.LiveButtons;string next=controllers.TestTrace;if(trace.Text!=next){trace.Text=next;trace.SelectionStart=trace.TextLength;trace.ScrollToCaret();}};timer.Start();f.ShowDialog(this);
+                    var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill};var clear=Theme.Button("Очистить тест");clear.Width=160;clear.Click+=(s,e)=>controllers.StartTest();buttons.Controls.Add(clear);var save=Theme.Button("Экспорт логов");save.Width=160;save.Click+=(s,e)=>ExportLogs();buttons.Controls.Add(save);var close=Theme.Button("Закрыть");close.Width=120;close.Click+=(s,e)=>f.Close();buttons.Controls.Add(close);layout.Controls.Add(buttons,0,5);
+                    var assignRow=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};
+                    var assign=Theme.Button("Назначить кнопку",true);assign.Width=190;assign.Enabled=false;assign.Click+=(s,e)=>{var b=controllers.LastTestButton;if(b!=null)EditPadRemap(f,b);};assignRow.Controls.Add(assign);
+                    var mappings=Theme.Button("Мои назначения");mappings.Width=180;mappings.Click+=(s,e)=>ShowPadRemaps(f);assignRow.Controls.Add(mappings);
+                    var capture=Theme.Label("Нажмите кнопку…",9,false,Theme.Sub);capture.AutoSize=false;capture.Width=310;capture.Height=34;capture.AutoEllipsis=true;assignRow.Controls.Add(capture);layout.Controls.Add(assignRow,0,4);f.Controls.Add(layout);
+                    timer.Tick+=(s,e)=>{live.Text=controllers.Status+"\n"+controllers.LiveButtons;var b=controllers.LastTestButton;assign.Enabled=b!=null;capture.Text=b==null?"Нажмите кнопку…":"Сигнал: "+ControllerInput.Caption(b)+" · 0x"+b.Mask;mappings.Text="Мои назначения ("+cfg.Remaps.Count+")";string next=controllers.TestTrace;if(trace.Text!=next){trace.Text=next;trace.SelectionStart=trace.TextLength;trace.ScrollToCaret();}};timer.Start();f.ShowDialog(this);
                 }
             }finally{controllers.Testing=false;controllers.Reset();testingController=false;ResumeOrdinaryHotkeys();Store.Log("Controller test ended");}
+        }
+        void EditPadRemap(Form owner,PadBinding binding){
+            if(cfg.Pads.Any(b=>ControllerInput.Matches(b,binding.Device,binding.Buttons))){MessageBox.Show(owner,"Эта кнопка уже назначена обычному хоткею. Сначала освободите его.");return;}
+            var previous=cfg.Remaps.FirstOrDefault(m=>ControllerInput.Matches(m.Binding,binding.Device,binding.Buttons));
+            using(var f=new Form{Text="GameSwitch DEV · Назначение кнопки",ClientSize=new Size(490,300),StartPosition=FormStartPosition.CenterParent,BackColor=Theme.Bg,ForeColor=Theme.Ink,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+                var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),FlowDirection=FlowDirection.TopDown,WrapContents=false};
+                flow.Controls.Add(Theme.Label(ControllerInput.Caption(binding)+" · 0x"+binding.Mask,14,true));
+                var hint=Theme.Label("Клавиша отправляется в активное приложение один раз за нажатие. Действия GameSwitch — после установленного удержания. Исходная кнопка не блокируется.",10,false,Theme.Sub);hint.MaximumSize=new Size(450,0);flow.Controls.Add(hint);
+                var action=new DarkCombo{Width=440};action.Items.Add("Клавиша клавиатуры");foreach(var name in PadRemap.Names)action.Items.Add(name);action.SelectedIndex=previous==null?0:previous.Action+1;flow.Controls.Add(action);
+                int key=previous==null?0:previous.Key;var keyBox=new RemapKeyButton{Text=key==0?"Нажмите здесь и выберите клавишу":((Keys)key).ToString(),Width=440,Height=37,BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=Theme.Font(10,true),FlatStyle=FlatStyle.Flat};keyBox.FlatAppearance.BorderColor=Theme.Accent;keyBox.Captured+=k=>{key=k;keyBox.Text=((Keys)k).ToString();};keyBox.KeyDown+=(s,e)=>{if(e.KeyCode!=Keys.Tab){key=(int)e.KeyCode;keyBox.Text=e.KeyCode.ToString();e.SuppressKeyPress=true;}};flow.Controls.Add(keyBox);
+                action.SelectedIndexChanged+=(s,e)=>keyBox.Enabled=action.SelectedIndex==0;keyBox.Enabled=action.SelectedIndex==0;
+                var row=new FlowLayoutPanel{Width=450,Height=46,WrapContents=false};var ok=Theme.Button("Сохранить",true);ok.Width=140;ok.Click+=(s,e)=>{
+                    var m=new PadRemap{Binding=binding,Key=key,Action=action.SelectedIndex-1};
+                    if(!PadRemap.Valid(m)){MessageBox.Show(f,"Выберите клавишу или действие.");return;}
+                    if(previous==null&&cfg.Remaps.Count>=32){MessageBox.Show(f,"Достигнут предел назначений (32).");return;}
+                    var old=cfg.Remaps.ToList();try{if(previous!=null)cfg.Remaps.Remove(previous);cfg.Remaps.Add(m);Store.Save(cfg);f.DialogResult=DialogResult.OK;}catch(Exception ex){cfg.Remaps=old;MessageBox.Show(f,ex.Message);}
+                };row.Controls.Add(ok);var cancel=Theme.Button("Отмена");cancel.Width=120;cancel.DialogResult=DialogResult.Cancel;row.Controls.Add(cancel);flow.Controls.Add(row);f.Controls.Add(flow);f.ShowDialog(owner);
+            }
+        }
+        void ShowPadRemaps(Form owner){
+            using(var f=new Form{Text="GameSwitch DEV · Назначения",ClientSize=new Size(540,370),StartPosition=FormStartPosition.CenterParent,BackColor=Theme.Bg,ForeColor=Theme.Ink}){
+                var list=new ListBox{Dock=DockStyle.Fill,BackColor=Theme.Panel,ForeColor=Theme.Ink,BorderStyle=BorderStyle.None,Font=Theme.Font(10)};
+                Action refreshList=()=>{list.Items.Clear();foreach(var m in cfg.Remaps)list.Items.Add(m);};refreshList();
+                var row=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=49,Padding=new Padding(8,5,0,0)};var edit=Theme.Button("Изменить");edit.Width=130;edit.Click+=(s,e)=>{var m=list.SelectedItem as PadRemap;if(m!=null){EditPadRemap(f,m.Binding);refreshList();}};row.Controls.Add(edit);
+                var remove=Theme.Button("Удалить");remove.Width=130;remove.Click+=(s,e)=>{var m=list.SelectedItem as PadRemap;if(m==null)return;var old=cfg.Remaps.ToList();try{cfg.Remaps.Remove(m);Store.Save(cfg);refreshList();}catch(Exception ex){cfg.Remaps=old;MessageBox.Show(f,ex.Message);}};row.Controls.Add(remove);
+                var close=Theme.Button("Закрыть");close.Width=130;close.Click+=(s,e)=>f.Close();row.Controls.Add(close);f.Controls.Add(list);f.Controls.Add(row);f.ShowDialog(owner);
+            }
         }
         static string PortableAudio(string id,Config cfg,List<AudioDevice> devices,bool mic){
             if(String.IsNullOrEmpty(id)||id=="auto"||id=="keep")return id;
@@ -113,7 +144,7 @@ namespace GameSwitch {
                 data.Combined=PortableFrom("ПК + ТВ",combined,cfg.CombinedPrimary,null,null,0,roles);
                 foreach(var c in cfg.CustomProfiles)data.Custom.Add(PortableFrom(c.Name,c.Snapshot(),c.Primary,PortableAudio(c.Output,cfg,outputs,false),PortableAudio(c.Mic,cfg,inputs,true),c.Key,roles));
                 for(int i=0;i<4;i++){copy.Outputs[i]=PortableAudio(cfg.Outputs[i],cfg,outputs,false);copy.Microphones[i]=PortableAudio(cfg.Microphones[i],cfg,inputs,true)??"auto";}
-                copy.CustomProfiles.Clear();copy.TvIdentity=null;copy.TvName=null;copy.CombinedPrimary=null;copy.Headphones=null;copy.TvAudio=null;copy.PcTrusted=copy.TvTrusted=copy.CombinedTrusted=false;copy.Startup=false;
+                copy.CustomProfiles.Clear();copy.TvIdentity=null;copy.TvName=null;copy.CombinedPrimary=null;copy.Headphones=null;copy.TvAudio=null;copy.PcTrusted=copy.TvTrusted=copy.CombinedTrusted=false;copy.Startup=false;copy.LastUpdateCheckUtc=copy.LastUpdateResult=copy.LastNotifiedTag=null;
                 using(var dialog=new SaveFileDialog{Filter="GameSwitch (*.gameswitch)|*.gameswitch",FileName="MySetup.gameswitch"})if(dialog.ShowDialog(this)==DialogResult.OK){File.WriteAllText(dialog.FileName,ser.Serialize(data),Encoding.UTF8);Report("Настройки экспортированы без аппаратных ID.");}
             }catch(Exception ex){Report(ex.Message,true);}
         }
@@ -164,7 +195,7 @@ namespace GameSwitch {
             var ser=new JavaScriptSerializer();var data=ser.Deserialize<PortableSettings>(File.ReadAllText(path));
             if(data==null||data.Format!=2||data.Settings==null||data.MonitorCount<0||data.MonitorCount>16)throw new InvalidDataException("Неверный формат файла.");
             data.Custom=(data.Custom??new List<PortableMode>()).Where(x=>x!=null&&!String.IsNullOrWhiteSpace(x.Name)).Take(16).ToList();
-            var next=data.Settings;Store.Normalize(next);next.CustomProfiles.Clear();next.Startup=cfg.Startup;next.TvName=null;next.TvIdentity=null;next.Headphones=null;next.TvAudio=null;
+            var next=data.Settings;Store.Normalize(next);next.CustomProfiles.Clear();next.Startup=cfg.Startup;next.LastUpdateCheckUtc=cfg.LastUpdateCheckUtc;next.LastUpdateResult=cfg.LastUpdateResult;next.LastNotifiedTag=cfg.LastNotifiedTag;next.TvName=null;next.TvIdentity=null;next.Headphones=null;next.TvAudio=null;
             var screens=Discovery.Detect();var outputs=Audio.List();var inputs=Audio.List(1);string currentAudio=null;try{currentAudio=Audio.Default().Id;}catch{}
             if(screens.Count<2)throw new InvalidOperationException("Включите телевизор и подключите мониторы перед импортом.");
             // Local remembered TV helps detection, never a hardware ID from the file.
@@ -201,3 +232,4 @@ namespace GameSwitch {
         }
     }
 }
+

@@ -82,6 +82,9 @@ namespace GameSwitch {
                 Assert(HolidayPanel.InSeason(new DateTime(2026,12,25))&&HolidayPanel.InSeason(new DateTime(2027,1,7))&&!HolidayPanel.InSeason(new DateTime(2027,1,15)),"season dates");
                 var portable=new PortableSettings{Format=2,Settings=new Config(),MonitorCount=2,Custom=new List<PortableMode>{new PortableMode{Name="TV",Screens=new[]{"tv"}}}};
                 var parsed=ser.Deserialize<PortableSettings>(ser.Serialize(portable));Assert(parsed.Format==2&&parsed.MonitorCount==2&&parsed.Custom[0].Screens[0]=="tv"&&!parsed.Settings.ExtraModes,"portable profile roundtrip");
+                var mapped=new Config{Remaps=new List<PadRemap>{new PadRemap{Binding=new PadBinding{Device="HID:1234:5678",Mask="10000"},Key=77,Action=-1},new PadRemap{Binding=new PadBinding{Device="XINPUT",Mask="3"},Action=6}}};
+                var restored=ser.Deserialize<Config>(ser.Serialize(mapped));Store.Normalize(restored);
+                Assert(restored.Remaps.Count==1&&restored.Remaps[0].Key==77&&PadRemap.Single(restored.Remaps[0].Binding.Buttons),"DEV mapping roundtrip and single-button validation");
                 TestDropDown();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
@@ -89,5 +92,6 @@ namespace GameSwitch {
         }
     }
 }
+
 
 

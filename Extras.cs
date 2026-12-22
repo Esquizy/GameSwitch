@@ -44,10 +44,10 @@ namespace GameSwitch {
             Action maximize=()=>{if(WindowState==FormWindowState.Maximized)WindowState=FormWindowState.Normal;else{MaximizedBounds=Screen.FromControl(this).WorkingArea;WindowState=FormWindowState.Maximized;}};
             Action<Control> drag=c=>{c.MouseDown+=(o,e)=>{if(e.Button==MouseButtons.Left&&WindowState!=FormWindowState.Maximized){ReleaseCapture();SendMessage(Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};c.DoubleClick+=(o,e)=>maximize();};
             drag(bar);drag(label);
-            var buttons=new TableLayoutPanel{Dock=DockStyle.Right,Width=147,ColumnCount=3,RowCount=1,Margin=new Padding(0)};
+            var buttons=new TableLayoutPanel{Dock=DockStyle.Right,Width=147,ColumnCount=3,RowCount=1,Margin=new Padding(0),Padding=new Padding(0,4,0,4)};
             for(int i=0;i<3;i++)buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,49));
             string[] glyphs={"−","□","×"};Action[] commands={ ()=>WindowState=FormWindowState.Minimized,maximize,Close};
-            for(int i=0;i<3;i++){int j=i;var b=Theme.Button(glyphs[i]);b.Dock=DockStyle.Fill;b.Margin=new Padding(0);b.FlatAppearance.BorderSize=0;b.Font=Theme.Font(14);b.AccessibleName=new[]{"Свернуть","Развернуть","Закрыть"}[i];if(i==2)b.FlatAppearance.MouseOverBackColor=Color.FromArgb(150,53,64);b.Click+=(o,e)=>commands[j]();buttons.Controls.Add(b,i,0);}
+            for(int i=0;i<3;i++){int j=i;var b=Theme.Button(glyphs[i]);b.Dock=DockStyle.Fill;b.Margin=new Padding(3,0,3,0);b.FlatAppearance.BorderSize=0;b.Font=Theme.Font(14);b.AccessibleName=new[]{"Свернуть","Развернуть","Закрыть"}[i];if(i==2)b.FlatAppearance.MouseOverBackColor=Color.FromArgb(150,53,64);b.Click+=(o,e)=>commands[j]();buttons.Controls.Add(b,i,0);}
             bar.Controls.Add(buttons);return bar;
         }
         void ResizeHit(ref Message m){
@@ -142,7 +142,7 @@ namespace GameSwitch {
                 }
                 changesPage.Controls.Add(flow);pageHost.Controls.Add(changesPage);
             }
-            home.Visible=false;settings.Visible=false;changesPage.Visible=true;changesPage.BringToFront();homeNav.BackColor=settingsNav.BackColor=Theme.Panel;homeNav.ForeColor=settingsNav.ForeColor=Theme.Ink;if(changesNav!=null){changesNav.BackColor=Theme.Accent;changesNav.ForeColor=Theme.Bg;}
+            home.Visible=false;settings.Visible=false;UpdateUpdateUi();changesPage.Visible=true;changesPage.BringToFront();homeNav.BackColor=settingsNav.BackColor=Theme.Panel;homeNav.ForeColor=settingsNav.ForeColor=Theme.Ink;if(changesNav!=null){changesNav.BackColor=Theme.Accent;changesNav.ForeColor=Theme.Bg;}
         }
         void Emergency(){if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();if(confirm!=null){emergencyQueued=true;confirm.DialogResult=DialogResult.Cancel;confirm.Close();}else if(busy)emergencyQueued=true;else BeginInvoke(new Action(()=>RunMode(0,true)));}
         void ShowQuickMenu(){
@@ -211,7 +211,7 @@ namespace GameSwitch {
                 for(int i=0;i<4;i++){next.Outputs[i]=Remap(next.Outputs[i],outputs,data.AudioNames);next.Microphones[i]=Remap(next.Microphones[i],inputs,data.AudioNames)??"auto";}
                 string warning=resolved?"Экраны найдены по названиям. Разрешение и частота будут повторно проверены.":"Экраны не найдены однозначно: текущие профили дисплеев сохранены. Настройте их вручную.";
                 if(MessageBox.Show(this,warning+"\nАудио сопоставлено по ID или названию. Ненайденные устройства оставлены на автовыборе. Импортировать?","Импорт",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-                next.Startup=cfg.Startup;next.TvIdentity=cfg.TvIdentity;next.PcTrusted=cfg.PcTrusted;next.TvTrusted=cfg.TvTrusted;
+                next.Startup=cfg.Startup;next.LastUpdateCheckUtc=cfg.LastUpdateCheckUtc;next.LastUpdateResult=cfg.LastUpdateResult;next.LastNotifiedTag=cfg.LastNotifiedTag;next.TvIdentity=cfg.TvIdentity;next.PcTrusted=cfg.PcTrusted;next.TvTrusted=cfg.TvTrusted;
                 if(resolved){var now=Displays.Capture();var np=Discovery.Profile(p,now);var nt=Discovery.Profile(t,now);np.Save(Store.Pc);nt.Save(Store.Tv);pc=np;tv=nt;next.PcTrusted=false;next.TvTrusted=false;next.TvName=t[0].Name;next.TvIdentity=Discovery.IdentityMap(t).Values.FirstOrDefault();var combo=Resolve(data.CombinedScreens,screens);if(combo!=null&&combo.Count>=2&&combo.Contains(t[0])&&combo.All(q=>q==t[0]||p.Contains(q))){combined=Discovery.Profile(combo,now);combined.Save(Store.Combined);next.CombinedTrusted=false;var primary=combo.Where(q=>q.Name==data.CombinedPrimaryName).ToList();next.CombinedPrimary=primary.Count==1?primary[0].Id:null;}else{next.CombinedPrimary=null;next.CombinedTrusted=false;combined=null;if(File.Exists(Store.Combined))File.Delete(Store.Combined);}}
                 else {next.TvName=cfg.TvName;next.CombinedPrimary=cfg.CombinedPrimary;next.CombinedTrusted=cfg.CombinedTrusted;}
                 string error=BindHotkeys(next.Keys);if(error!=null){next.Keys=cfg.Keys;BindHotkeys(next.Keys);Report(error,true);}
@@ -222,5 +222,6 @@ namespace GameSwitch {
         }
     }
 }
+
 
 
