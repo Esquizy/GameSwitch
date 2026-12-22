@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Windows.Forms;
 using System.Linq;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -12,6 +13,21 @@ namespace GameSwitch {
             var t=new ScreenTarget{Name="Test "+id,Id=null};
             foreach(var source in sources){var path=new byte[DisplayProfile.PathSize];Buffer.BlockCopy(BitConverter.GetBytes(source),0,path,8,4);Buffer.BlockCopy(BitConverter.GetBytes(id),0,path,28,4);t.Id=BitConverter.ToString(path,20,12);t.Routes.Add(path);}
             return t;
+        }
+        static void TestDropDown(){
+            using(var host=new Form{ShowInTaskbar=false,Width=320,Height=180})
+            using(var combo=new DarkCombo()){
+                combo.Items.Add("first");combo.Items.Add("second");combo.SelectedIndex=0;
+                host.Controls.Add(combo);host.Show();
+                var menu=combo.Open();Assert(menu!=null,"dropdown opens");
+                bool aliveAtClose=false;menu.Closed+=(sender,args)=>aliveAtClose=!menu.IsDisposed;
+                menu.Items[1].PerformClick();menu.Close();
+                Assert(aliveAtClose&&!menu.IsDisposed&&combo.SelectedIndex==0,"dropdown survives close and defers selection");
+                Application.DoEvents();Assert(combo.SelectedIndex==1,"deferred selection");
+                var again=combo.Open();Assert(Object.ReferenceEquals(menu,again)&&!again.IsDisposed,"popup reused");
+                again.Close();combo.Dispose();Assert(menu.IsDisposed,"popup disposed with owner");
+                host.Close();
+            }
         }
         public static int Run(){
             try{
@@ -48,6 +64,7 @@ namespace GameSwitch {
                 var customRoundtrip=ser.Deserialize<Config>(ser.Serialize(cfg));Assert(customRoundtrip.CustomProfiles[0].Snapshot().SameTargets(p),"custom profile serialization");
                 Assert(new Config().Keys.Count(k=>k!=0)==3,"minimal default hotkeys");
                 Assert(new Config().PadHoldMs==2000&&new Config().Microphones.All(x=>x=="auto"),"new default settings");
+                TestDropDown();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}

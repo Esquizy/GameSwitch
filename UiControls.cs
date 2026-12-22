@@ -25,6 +25,8 @@ namespace GameSwitch {
         }
         public ItemList Items {get;private set;}
         int index=-1;
+        ContextMenuStrip dropDown;
+        int menuGeneration;
         public int DropDownWidth {get;set;}
         public event EventHandler SelectedIndexChanged;
         public int SelectedIndex {get{return index;}set{int n=value>=0&&value<Items.Count?value:-1;if(n==index)return;index=n;Invalidate();if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);}}
@@ -43,12 +45,43 @@ namespace GameSwitch {
         protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left){Focus();Open();}}
         protected override bool IsInputKey(Keys k){return k==Keys.Up||k==Keys.Down||base.IsInputKey(k);}
         protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(e.KeyCode==Keys.Enter||e.KeyCode==Keys.Space){Open();e.Handled=true;}else if(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down){SelectedIndex=Math.Max(0,Math.Min(Items.Count-1,index+(e.KeyCode==Keys.Up?-1:1)));e.Handled=true;}}
-        void Open(){
-            if(Items.Count==0)return;
-            var menu=new ContextMenuStrip{Renderer=new DarkRenderer(),ShowImageMargin=false,BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=Font};
+        // Keep the popup alive until the owning control is disposed. WinForms
+        // continues to use its handle after Closed, during OnItemClicked.
+        internal ContextMenuStrip Open(){
+            if(Items.Count==0||IsDisposed||Disposing)return null;
+            if(dropDown!=null&&dropDown.Visible)return dropDown;
+            if(dropDown==null||dropDown.IsDisposed)
+                dropDown=new ContextMenuStrip{Renderer=new DarkRenderer(),ShowImageMargin=false,BackColor=Theme.Panel,ForeColor=Theme.Ink,Font=Font};
+            var menu=dropDown;
+            // Do not rebuild a menu while it is handling a click.
+            while(menu.Items.Count>0){var old=menu.Items[0];menu.Items.RemoveAt(0);old.Dispose();}
+            int generation=++menuGeneration;
             menu.AutoSize=false;menu.Width=Math.Min(Screen.FromControl(this).WorkingArea.Width-24,Math.Max(Width,DropDownWidth));menu.Height=Math.Min(Screen.FromControl(this).WorkingArea.Height-30,Items.Count*30+8);menu.MaximumSize=new Size(menu.Width,menu.Height);
-            for(int i=0;i<Items.Count;i++){int j=i;var item=new ToolStripMenuItem(Items[i].ToString()){ForeColor=i==index?Theme.Accent:Theme.Ink,AutoSize=false,Height=30,Width=menu.Width-12};item.Click+=(s,e)=>SelectedIndex=j;menu.Items.Add(item);}
-            menu.Closed+=(s,e)=>menu.Dispose();menu.Show(this,new Point(0,Height));
+            for(int i=0;i<Items.Count;i++){
+                int j=i;object original=Items[i];
+                var item=new ToolStripMenuItem(original.ToString()){ForeColor=i==index?Theme.Accent:Theme.Ink,AutoSize=false,Height=30,Width=menu.Width-12};
+                item.Click+=(sender,args)=>{
+                    if(IsDisposed||Disposing||!IsHandleCreated)return;
+                    // Selection handlers can open dialogs, rebuild lists or dispose this
+                    // control. Run them after the native popup finishes dispatching.
+                    try{BeginInvoke(new Action(()=>{
+                        if(IsDisposed||Disposing||generation!=menuGeneration)return;
+                        if(j<Items.Count&&Object.Equals(Items[j],original))SelectedIndex=j;
+                    }));}catch(InvalidOperationException){/* owner is closing */}
+                };
+                menu.Items.Add(item);
+            }
+            menu.Show(this,new Point(0,Height));
+            return menu;
+        }
+        protected override void Dispose(bool disposing){
+            if(disposing&&dropDown!=null){
+                ++menuGeneration;
+                var menu=dropDown;dropDown=null;
+                // Normal owner teardown is outside the item click (selection is deferred).
+                menu.Dispose();
+            }
+            base.Dispose(disposing);
         }
     }
     internal sealed class DarkSlider : Control {
