@@ -198,7 +198,7 @@ namespace GameSwitch {
         bool busy,exit,session,emergencyQueued,startHidden,hotkeysReady;
         ConfirmDisplay confirm;
         ControllerInput controllers; System.Windows.Forms.Timer padTimer; Label padStatus; Button[] padButtons; int padLearn=-1; DateTime learnUntil;
-        TableLayoutPanel footerGrid; Panel updateBanner; Label updateBannerText,lastUpdateLabel; Button updateBannerButton;
+        NavigationStrip navigation; Label lastUpdateLabel;
         bool checkingUpdate; ReleaseInfo availableUpdate; DateTime nextUpdate=DateTime.UtcNow.AddSeconds(5);
         string lastStatus="Сначала сохраните профили и выберите звук.";
         public MainForm(bool hidden) {
@@ -288,23 +288,17 @@ namespace GameSwitch {
             var brand=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom,Width=58,Height=58,Margin=new Padding(0,0,14,0)};header.Controls.Add(brand);
             var brandText=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=440,Height=68,Margin=new Padding(0)};
             brandText.Controls.Add(Theme.Label(VersionInfo.IsDev?"GameSwitch  /  DEV":"GameSwitch",25,true));brandText.Controls.Add(Theme.Label("Играй там, где удобно",10,false,Theme.Sub));header.Controls.Add(brandText);root.Controls.Add(header,0,0);
-            var nav=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
-            homeNav=Theme.Button("Режимы",true);homeNav.Width=120;settingsNav=Theme.Button("Настройки");settingsNav.Width=134;
-            homeNav.Click+=(s,e)=>ShowPage(false);settingsNav.Click+=(s,e)=>ShowPage(true);nav.Controls.Add(homeNav);nav.Controls.Add(settingsNav);changesNav=Theme.Button("Что нового");changesNav.Width=135;changesNav.Click+=(s,e)=>ShowChanges();nav.Controls.Add(changesNav);root.Controls.Add(nav,0,1);
+            homeNav=Theme.Button("Режимы",true);settingsNav=Theme.Button("Настройки");changesNav=Theme.Button("Что нового");
+            homeNav.Click+=(s,e)=>ShowPage(false);settingsNav.Click+=(s,e)=>ShowPage(true);changesNav.Click+=(s,e)=>ShowChanges();
+            navigation=new NavigationStrip(homeNav,settingsNav,changesNav,()=>CheckUpdates(true));root.Controls.Add(navigation,0,1);
             pageHost=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0)};root.Controls.Add(pageHost,0,2);
             BuildHome(); BuildSettings(); ShowPage(false);
-            var foot=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(0,8,0,0),Margin=new Padding(0)};
-            status=Theme.Label(lastStatus,9,false,Theme.Sub);status.AutoEllipsis=true;status.AutoSize=false;status.Height=25;status.Width=740;
-            foot.Resize+=(s,e)=>status.Width=Math.Max(100,foot.ClientSize.Width);
-            foot.Controls.Add(status);emergencyHint=Theme.Label("Аварийный возврат: "+KeyField.Format(cfg.Keys[5])+"  ·  v"+VersionInfo.Display,9,false,Theme.Sub);foot.Controls.Add(emergencyHint);
-            footerGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
-            footerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));footerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,0));
-            footerGrid.Controls.Add(foot,0,0);
-            updateBanner=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Panel,Margin=new Padding(8,5,0,5),Visible=false};
-            updateBannerButton=Theme.Button("Обновить");updateBannerButton.Dock=DockStyle.Right;updateBannerButton.Width=108;updateBannerButton.Margin=new Padding(0);updateBannerButton.Click+=(s,e)=>CheckUpdates(true);
-            updateBannerText=Theme.Label("",9,true,Theme.Accent);updateBannerText.AutoSize=false;updateBannerText.Dock=DockStyle.Fill;updateBannerText.TextAlign=ContentAlignment.MiddleLeft;updateBannerText.Padding=new Padding(10,0,0,0);
-            updateBanner.Controls.Add(updateBannerText);updateBanner.Controls.Add(updateBannerButton);footerGrid.Controls.Add(updateBanner,1,0);
-            root.Controls.Add(footerGrid,0,3);UpdateUpdateUi();
+            var foot=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(0,4,0,0),Margin=new Padding(0)};
+            foot.RowStyles.Add(new RowStyle(SizeType.Percent,50));foot.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+            status=Theme.Label(lastStatus,9,false,Theme.Sub);status.AutoEllipsis=true;status.AutoSize=false;status.Dock=DockStyle.Fill;status.Margin=new Padding(0);status.TextAlign=ContentAlignment.MiddleLeft;
+            emergencyHint=Theme.Label("Аварийный возврат: "+KeyField.Format(cfg.Keys[5])+"  ·  v"+VersionInfo.Display,9,false,Theme.Sub);emergencyHint.AutoSize=false;emergencyHint.AutoEllipsis=true;emergencyHint.Dock=DockStyle.Fill;emergencyHint.Margin=new Padding(0);emergencyHint.TextAlign=ContentAlignment.MiddleLeft;
+            foot.Controls.Add(status,0,0);foot.Controls.Add(emergencyHint,0,1);
+            root.Controls.Add(foot,0,3);UpdateUpdateUi();
         }
         Button rebindScreensButton;TableLayoutPanel modeGrid;Control[] modeHolders;FlowLayoutPanel optionalModes; int modeColumns,modeCount;
         void BuildHome(){
@@ -643,11 +637,12 @@ namespace GameSwitch {
         }
         void UpdateUpdateUi(){
             if(lastUpdateLabel!=null){DateTime t;lastUpdateLabel.Text="Последняя проверка: "+(DateTime.TryParse(cfg.LastUpdateCheckUtc,null,System.Globalization.DateTimeStyles.RoundtripKind,out t)?t.ToLocalTime().ToString("dd.MM.yyyy HH:mm"):"ещё не была")+"  ·  "+(cfg.LastUpdateResult??"");}
-            if(updateBanner==null)return;
-            bool show=home!=null&&home.Visible&&availableUpdate!=null;
-            footerGrid.ColumnStyles[1].Width=show?310:0;updateBanner.Visible=show;
-            if(availableUpdate!=null)updateBannerText.Text="Новая версия "+availableUpdate.Tag.TrimStart('v');
-            updateBannerButton.Enabled=!checkingUpdate&&!busy;
+            UpdateNavigationNotice();
+        }
+        void UpdateNavigationNotice(){
+            if(navigation==null)return;
+            // Keep the action on the top row even when switching tabs or resizing.
+            navigation.SetNotice(availableUpdate==null?null:availableUpdate.Tag.TrimStart('v'),availableUpdate!=null,!checkingUpdate&&!busy);
         }
         async void CheckUpdates(bool manual){
             if(busy||testingController||checkingUpdate||IsDisposed){if(manual)Report("Дождитесь завершения текущего действия.");return;}
@@ -779,7 +774,7 @@ namespace GameSwitch {
             }catch(Exception ex){current.Text="Не удалось прочитать дисплеи";sub.Text=ex.Message;}
             UpdateButtons();
         }
-        void UpdateButtons(){if(cards!=null)foreach(var c in cards)c.Enabled=!busy;if(rebindScreensButton!=null)rebindScreensButton.Enabled=!busy;}
+        void UpdateButtons(){if(cards!=null)foreach(var c in cards)c.Enabled=!busy;if(rebindScreensButton!=null)rebindScreensButton.Enabled=!busy;UpdateNavigationNotice();}
         static void Launch(string uri){Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}
         string TrySteam(bool open){
             try{Launch(open?"steam://open/bigpicture":"steam://close/bigpicture");Store.Log("Steam protocol: "+(open?"open":"close"));return null;}

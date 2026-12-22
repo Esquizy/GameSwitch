@@ -29,6 +29,23 @@ namespace GameSwitch {
                 host.Close();
             }
         }
+        static void TestUpdateNavigation(){
+            int clicks=0;
+            using(var host=new Form{ShowInTaskbar=false,ClientSize=new System.Drawing.Size(1100,100)})
+            using(var strip=new NavigationStrip(Theme.Button("Режимы"),Theme.Button("Настройки"),Theme.Button("Что нового"),()=>clicks++)){
+                host.Controls.Add(strip);host.Show();
+                strip.SetNotice("0.2.1-dev.99",true,true);
+                foreach(int width in new[]{1100,960,680,520,1100}){
+                    host.ClientSize=new System.Drawing.Size(width,46);Application.DoEvents();strip.PerformLayout();
+                    var b=strip.UpdateButton;Assert(b.Visible&&b.Width>=TextRenderer.MeasureText("Обновить",b.Font).Width+16&&b.Height>0&&strip.ClientRectangle.Contains(b.Bounds),"update button entirely in viewport at "+width);
+                    foreach(Control control in strip.Controls)if(control!=b)Assert(!b.Bounds.IntersectsWith(control.Bounds),"update button does not overlap tabs at "+width);
+                }
+                strip.UpdateButton.PerformClick();Assert(clicks==1,"update button invokes installer");
+                strip.SetNotice(null,false,true);Assert(!strip.UpdateButton.Visible,"hide update notice when current");
+                strip.SetNotice("0.2.2",true,false);Assert(strip.UpdateButton.Visible&&!strip.UpdateButton.Enabled,"show unavailable action while busy");
+                host.Close();
+            }
+        }
         public static int Run(){
             try{
                 var a=Target(1,new[]{1,2});var b=Target(2,new[]{1});var p=Discovery.Profile(new List<ScreenTarget>{a,b},null);
@@ -93,7 +110,7 @@ namespace GameSwitch {
                 Assert(Updates.TryReleaseVersion("v0.2.2-dev.1",true,out channelVersion)==VersionInfo.IsDev,"DEV update channel");
                 Assert(Updates.TryReleaseVersion("v0.2.2",false,out channelVersion)==!VersionInfo.IsDev,"stable update channel");
                 Assert(!Updates.TryReleaseVersion("v0.2.2-dev.1",false,out channelVersion)&&!Updates.TryReleaseVersion("garbage",true,out channelVersion),"wrong tag rejected");
-                TestDropDown();
+                TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
