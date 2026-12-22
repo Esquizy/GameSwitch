@@ -70,6 +70,12 @@ namespace GameSwitch {
             try{
                 var a=Target(1,new[]{1,2});var b=Target(2,new[]{1});var p=Discovery.Profile(new List<ScreenTarget>{a,b},null);
                 Assert(p.Count==2&&p.Modes.Length==0,"generated topology");
+                Displays.VerifyTargets(p,p);
+                var partial=Discovery.Profile(new List<ScreenTarget>{a},null);
+                bool mismatch=false;try{Displays.VerifyTargets(p,partial);}catch(InvalidOperationException){mismatch=true;}
+                Assert(mismatch,"incomplete final topology rejected before saving");
+                mismatch=false;try{Displays.VerifyTargets(p,null);}catch(InvalidOperationException){mismatch=true;}
+                Assert(mismatch,"missing final topology rejected before saving");
                 Assert(BitConverter.ToInt32(p.Paths,8)==2&&BitConverter.ToInt32(p.Paths,DisplayProfile.PathSize+8)==1,"independent source matching");
                 Assert(BitConverter.ToUInt32(p.Paths,12)==UInt32.MaxValue&&BitConverter.ToUInt32(p.Paths,32)==UInt32.MaxValue,"invalidated source and target mode indices");
                 b.Score=100;a.Score=-15;Assert(Discovery.SuggestTv(new List<ScreenTarget>{a,b})==b,"TV suggestion");

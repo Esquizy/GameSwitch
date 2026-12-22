@@ -123,7 +123,7 @@ namespace GameSwitch {
                         }catch(Exception error){MessageBox.Show(dialog,error.Message,"GameSwitch");}
                     };
                     if(dialog.ShowDialog()!=DialogResult.OK)return false;
-                }UpdateCombinedLabel();RefreshState();Report("ПК + ТВ настроен. Первое переключение потребует подтверждения.");return true;
+                }UpdateCombinedLabel();RefreshState();Report("ПК + ТВ настроен. Переключение выполняется автоматически.");return true;
             }catch(Exception e){Report(e.Message,true);return false;}
         }
         void CaptureCombined(){
@@ -187,4 +187,3 @@ namespace GameSwitch {
         }
     }
 }
-
