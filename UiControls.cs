@@ -5,6 +5,56 @@ using System.Windows.Forms;
 using System.Drawing.Drawing2D;
 
 namespace GameSwitch {
+    // A single, bounded row: no auto-sized footer or nested flow layout can move
+    // the update action outside the window. All positions are relative to its client size.
+    internal sealed class NavigationStrip : Panel {
+        readonly Button[] tabs;
+        readonly Button update;
+        readonly ToolTip updateTip=new ToolTip();
+        string release;
+        bool layingOut,showUpdate;
+        public NavigationStrip(Button home,Button settings,Button changes,Action install){
+            Dock=DockStyle.Fill;Margin=new Padding(0);BackColor=Theme.Bg;
+            tabs=new[]{home,settings,changes};
+            update=Theme.Button("Обновить");update.ForeColor=Theme.Accent;
+            update.FlatAppearance.BorderColor=Theme.Edge;update.Visible=false;
+            update.Click+=(s,e)=>install();
+            foreach(var tab in tabs){tab.Dock=DockStyle.None;Controls.Add(tab);}
+            Controls.Add(update);
+        }
+        internal Button UpdateButton {get{return update;}}
+        internal void SetNotice(string version,bool available,bool enabled){
+            release=version;showUpdate=available&&!String.IsNullOrEmpty(version);
+            update.Enabled=enabled;update.Visible=showUpdate;
+            updateTip.SetToolTip(update,showUpdate?"Доступна новая версия "+version+". Нажмите для обновления.":"");
+            PerformLayout();
+        }
+        protected override void OnLayout(LayoutEventArgs e){
+            base.OnLayout(e);if(layingOut||tabs==null||update==null)return;
+            layingOut=true;
+            try{
+                int width=ClientSize.Width,height=Math.Max(0,Math.Min(ClientSize.Height-3,Math.Max(37,TextRenderer.MeasureText("Ag",tabs[0].Font).Height+16)));
+                int gap=8,usable=Math.Max(0,width-2*gap);
+                int[] pref={120,134,135};
+                for(int i=0;i<tabs.Length;i++)pref[i]=Math.Max(pref[i],TextRenderer.MeasureText(tabs[i].Text,tabs[i].Font).Width+22);
+                int maxNotice=showUpdate?Math.Min(260,Math.Max(0,width-3*gap-TextRenderer.MeasureText(tabs[0].Text,tabs[0].Font).Width-TextRenderer.MeasureText(tabs[1].Text,tabs[1].Font).Width-TextRenderer.MeasureText(tabs[2].Text,tabs[2].Font).Width-66)):0;
+                int wanted=showUpdate?Math.Min(maxNotice,TextRenderer.MeasureText("Обновить  ·  "+release,update.Font).Width+26):0;
+                int tabSpace=Math.Max(0,usable-(showUpdate?wanted+gap:0));
+                int total=pref[0]+pref[1]+pref[2],x=0;
+                for(int i=0;i<tabs.Length;i++){
+                    int w=total>tabSpace?(int)((long)pref[i]*tabSpace/total):pref[i];
+                    tabs[i].SetBounds(x,0,w,height);x+=w+gap;
+                }
+                if(showUpdate){
+                    int w=Math.Min(wanted,Math.Max(0,width-x));
+                    string full="Обновить  ·  "+release;
+                    update.Text=TextRenderer.MeasureText(full,update.Font).Width+16<=w?full:"Обновить";
+                    update.SetBounds(width-w,0,w,height);
+                }
+            }finally{layingOut=false;}
+        }
+        protected override void Dispose(bool disposing){if(disposing)updateTip.Dispose();base.Dispose(disposing);}
+    }
     internal class RoundedButton : Button {
         bool hover,pressed;
         public bool WrapText {get;set;}
