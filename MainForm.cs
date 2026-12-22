@@ -311,7 +311,7 @@ namespace GameSwitch {
             current=Theme.Label("Текущая конфигурация",17,true);sub=Theme.Label("Проверка устройств…",10,false,Theme.Sub);state.Controls.Add(current);sub.AutoSize=false;sub.Height=24;sub.AutoEllipsis=true;state.Controls.Add(sub);state.Resize+=(s,e)=>sub.Width=Math.Max(100,state.ClientSize.Width);
             var stateHeader=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
             stateHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));stateHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,200));
-            rebindScreensButton=Theme.Button("Обновить экраны");rebindScreensButton.Dock=DockStyle.Top;rebindScreensButton.Height=36;rebindScreensButton.Margin=new Padding(4,4,4,0);rebindScreensButton.Click+=(s,e)=>RebindScreens();
+            rebindScreensButton=Theme.Button("Обновить экраны");rebindScreensButton.Dock=DockStyle.Top;rebindScreensButton.Height=36;rebindScreensButton.Margin=new Padding(4,4,4,0);rebindScreensButton.Click+=(s,e)=>RefreshScreens();
             stateHeader.Controls.Add(state,0,0);stateHeader.Controls.Add(rebindScreensButton,1,0);table.Controls.Add(stateHeader,0,0);
             modeGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=new Padding(0)};
             cardTips=new ToolTip{AutoPopDelay=12000,InitialDelay=450,ReshowDelay=150};
@@ -484,50 +484,30 @@ namespace GameSwitch {
                 if(report)Report("Звук и микрофоны найдены. Проверьте устройства и сохраните настройки.");
             }catch(Exception ex){Store.Log("Audio list: "+ex.Message);if(report)Report(ex.Message,true);}
         }
-        internal static DisplayProfile KeepScreenProfile(DisplayProfile old,List<ScreenTarget> selected,List<ScreenTarget> all,DisplayProfile now,out bool trustedPath){
-            trustedPath=false;
-            if(old!=null){
-                try{
-                    Dictionary<string,string> ids;var rebound=Discovery.Rebind(old,all,out ids);
-                    if(rebound!=null&&rebound.Targets.SequenceEqual(selected.Select(x=>x.Id).OrderBy(x=>x,StringComparer.Ordinal))){
-                        trustedPath=Object.ReferenceEquals(old,rebound);return rebound;
-                    }
-                }catch(Exception ex){Store.Log("Screen role rebind: "+ex.Message);}
-            }
-            return Discovery.Profile(selected,now);
-        }
-        void RebindScreens(){
+        async void RefreshScreens(){
             if(busy||testingController)return;
             busy=true;padLearn=-1;if(controllers!=null)controllers.Reset();UpdatePadButtons();UpdateButtons();
+            rebindScreensButton.Text="Поиск экранов…";
+            Report("Повторный поиск экранов Windows…");
             try{
-                using(var dialog=new ScreenRebindDialog(pc,tv,cfg)){
-                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
-                    var screens=dialog.Screens;var now=Displays.Capture();bool pcUnchanged,tvUnchanged;
-                    var nextPc=KeepScreenProfile(pc,dialog.Monitors,screens,now,out pcUnchanged);
-                    var nextTv=KeepScreenProfile(tv,new List<ScreenTarget>{dialog.Tv},screens,now,out tvUnchanged);
-                    if(nextPc.SharesTarget(nextTv))throw new InvalidOperationException("Телевизор не может одновременно быть монитором ПК.");
-                    if(!pcUnchanged)Displays.ValidateProfile(nextPc);if(!tvUnchanged)Displays.ValidateProfile(nextTv);
-                    // Keep all non-display settings and roll both profiles back if saving fails.
-                    var previousPc=pc;var previousTv=tv;var previousCombined=combined;
-                    var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
-                    var previousCfg=serializer.Deserialize<Config>(serializer.Serialize(cfg));
-                    string[] paths={Store.Pc,Store.Pc+".identity.json",Store.Tv,Store.Tv+".identity.json",Store.Combined,Store.Combined+".identity.json",Path.Combine(Store.Root,"settings.json")};
-                    var backup=paths.ToDictionary(x=>x,x=>File.Exists(x)?File.ReadAllBytes(x):null);
-                    try{
-                        nextPc.Save(Store.Pc);nextTv.Save(Store.Tv);
-                        cfg.PcTrusted=pcUnchanged&&cfg.PcTrusted;cfg.TvTrusted=tvUnchanged&&cfg.TvTrusted;
-                        pc=nextPc;tv=nextTv;cfg.TvName=dialog.Tv.Name;cfg.TvIdentity=Discovery.IdentityMap(new[]{dialog.Tv}).Values.FirstOrDefault();
-                        InvalidateCombinedIfNeeded();Store.Save(cfg);
-                    }catch{
-                        pc=previousPc;tv=previousTv;combined=previousCombined;cfg=previousCfg;
-                        foreach(var entry in backup){if(entry.Value!=null)Store.Atomic(entry.Key,f=>f.Write(entry.Value,0,entry.Value.Length));else if(File.Exists(entry.Key))File.Delete(entry.Key);}
-                        throw;
-                    }
-                    UpdateProfileLabels();try{LoadTvChoices();}catch(Exception ex){Store.Log("TV choices: "+ex.Message);}
-                    Report("Экраны перепривязаны. Звук, микрофон и хоткеи не изменены."+(previousCombined!=null&&combined==null?" Настройте режим ПК + ТВ заново.":""));
+                var screens=await Task.Run(()=>Discovery.Detect());
+                if(IsDisposed)return;
+                // Exactly the same identity-based reconciliation used at startup.
+                // Never create a new profile, guess a new role or apply a display mode here.
+                RefreshBindings(screens);
+                nextScreenScan=DateTime.UtcNow.AddSeconds(9);
+                RefreshState(screens);
+                UpdateProfileLabels();
+                string pcState=pc==null?"не настроен":ProfileAvailable(pc,screens)?"найден":"недоступен";
+                string tvState=tv==null?"не настроен":ProfileAvailable(tv,screens)?"найден":"недоступен";
+                Report("Экраны обновлены: найдено "+screens.Count+". ПК: "+pcState+" · ТВ: "+tvState+". Привязки сохранены.");
+            }catch(Exception ex){if(!IsDisposed)Report("Не удалось обновить экраны: "+ex.Message,true);}
+            finally{
+                if(!IsDisposed){
+                    busy=false;rebindScreensButton.Text="Обновить экраны";UpdateButtons();
+                    if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}
                 }
-            }catch(Exception ex){Report("Перепривязка экранов: "+ex.Message,true);}
-            finally{busy=false;RefreshState();UpdateButtons();if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
+            }
         }
         void QuickSetup(){
             if(busy)return;
@@ -732,11 +712,12 @@ namespace GameSwitch {
             }
             if(changed){Store.Save(cfg);UpdateProfileLabels();}
         }
-        void RefreshState(){
+        void RefreshState(){RefreshState(null);}
+        void RefreshState(List<ScreenTarget> scanned){
             if(cards==null)return;
             try{
                 var p=Displays.Capture();AudioDevice a=null,mic=null;try{a=Audio.Default();}catch{}try{mic=Audio.Default(1);}catch{}
-                var screens=new List<ScreenTarget>();try{screens=Discovery.Detect();RefreshBindings(screens);}catch(Exception ex){Store.Log("Discovery: "+ex.Message);}
+                var screens=scanned??new List<ScreenTarget>();if(scanned==null)try{screens=Discovery.Detect();RefreshBindings(screens);}catch(Exception ex){Store.Log("Discovery: "+ex.Message);}
                 var outputs=new List<AudioDevice>();var inputs=new List<AudioDevice>();try{outputs=Audio.List();inputs=Audio.List(1);}catch{}
                 LogInventory(screens,outputs,inputs);
                 var headset=outputs.FirstOrDefault(x=>x.Id==cfg.Headphones)??AudioHints.Guess(outputs,"hp",cfg.TvName,a==null?null:a.Id);

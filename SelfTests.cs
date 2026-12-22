@@ -64,8 +64,11 @@ namespace GameSwitch {
                 Assert(Discovery.Rebind(old,new List<ScreenTarget>{moved,duplicate,b},out ids)==null,"ambiguous serial rejected");
                 Assert(Discovery.Rebind(old,new List<ScreenTarget>{a},out ids)==null,"missing monitor preserves profile");
                 Assert(Discovery.ResolveIdentity(old.Identities[a.Id],new List<ScreenTarget>{a,moved})==a,"exact device path wins");
-                bool unchanged;var kept=MainForm.KeepScreenProfile(old,new List<ScreenTarget>{a,b},new List<ScreenTarget>{a,b},null,out unchanged);Assert(unchanged&&Object.ReferenceEquals(kept,old),"manual screen rebind preserves unchanged profile");
-                var changed=MainForm.KeepScreenProfile(old,new List<ScreenTarget>{a},new List<ScreenTarget>{a,b},null,out unchanged);Assert(!unchanged&&changed.Count==1&&changed.Targets[0]==a.Id,"manual screen rebind changes selected roles");
+                var extra=Target(5,new[]{5});extra.DevicePath="unassigned-screen";extra.Model="unassigned";extra.Serial="C1";
+                var refreshed=Discovery.Rebind(old,new List<ScreenTarget>{a,b,extra},out ids);
+                Assert(Object.ReferenceEquals(refreshed,old)&&!refreshed.Targets.Contains(extra.Id),"automatic refresh never assigns new screen roles");
+                Assert(Discovery.Rebind(old,new List<ScreenTarget>(),out ids)==null&&old.Targets.Length==2,"no detected screens preserves saved profile");
+                Assert(Discovery.Rebind(null,new List<ScreenTarget>{a,b},out ids)==null,"automatic refresh never creates unconfigured profile");
                 var hp=new AudioDevice{Id="hp",Name="Headphones",State=1,FormFactor=3};
                 var tv=new AudioDevice{Id="tv",Name="Yandex TV",State=8,FormFactor=9};
                 var ghost=new AudioDevice{Id="ghost",Name="NVIDIA Output",State=8,FormFactor=9};
