@@ -867,7 +867,7 @@ namespace GameSwitch {
                 if(custom==null&&cfg.Steam&&!emergency){
                     if((mode==0||mode==3)&&(session||wasTv)){
                         if(Process.GetProcessesByName("steam").Length>0){string err=TrySteam(false);if(err!=null)warnings.Add(err);}
-                        session=false;await RestoreSteamWindow();
+                        session=false;await RestoreSteamWindow(mode==0);
                     }else if((mode==1||mode==2)&&(!wasTv||!session)){
                         Report("Запуск Steam…");await Task.Delay(cfg.Delay*1000);if(emergencyQueued)throw new OperationCanceledException("Аварийный возврат");string err=TrySteam(true);if(err!=null)warnings.Add(err);else session=true;
                     }

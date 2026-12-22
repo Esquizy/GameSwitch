@@ -144,6 +144,8 @@ namespace GameSwitch {
         [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr hwnd,ref WindowPlacement placement);
         [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd,int cmd);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll",SetLastError=true)] static extern bool SetWindowPos(IntPtr hwnd,IntPtr insertAfter,int x,int y,int width,int height,uint flags);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out NativeRect rect);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         WindowPlacement? steamPlacement;
         string WindowTitle(IntPtr h){var b=new StringBuilder(512);GetWindowText(h,b,b.Capacity);return b.ToString();}
@@ -151,13 +153,50 @@ namespace GameSwitch {
         bool SteamWindow(IntPtr h){var n=ProcessNameFor(h);return n.Equals("steam",StringComparison.OrdinalIgnoreCase)||n.Equals("steamwebhelper",StringComparison.OrdinalIgnoreCase);}
         IntPtr FindSteam(){IntPtr found=IntPtr.Zero;EnumWindows((h,l)=>{if((IsWindowVisible(h)||IsIconic(h))&&SteamWindow(h)&&WindowTitle(h).Equals("Steam",StringComparison.OrdinalIgnoreCase)){found=h;return false;}return true;},IntPtr.Zero);return found;}
         void CaptureSteamWindow(){try{var h=FindSteam();if(h==IntPtr.Zero){steamPlacement=null;return;}var p=new WindowPlacement{Length=Marshal.SizeOf(typeof(WindowPlacement))};steamPlacement=GetWindowPlacement(h,ref p)?(WindowPlacement?)p:null;}catch{steamPlacement=null;}}
-        async Task RestoreSteamWindow(){
-            var saved=steamPlacement;steamPlacement=null;if(!saved.HasValue)return;
-            await Task.Delay(800);for(int i=0;i<18;i++){if(emergencyQueued)return;await Task.Delay(350);var h=FindSteam();if(h==IntPtr.Zero)continue;var p=saved.Value;
-                var area=Screen.PrimaryScreen.WorkingArea;var rect=p.Normal;var original=new Rectangle(rect.Left,rect.Top,Math.Max(100,rect.Right-rect.Left),Math.Max(100,rect.Bottom-rect.Top));
-                if(!Screen.AllScreens.Any(s=>s.WorkingArea.IntersectsWith(original))){int w=Math.Min(original.Width,area.Width),height=Math.Min(original.Height,area.Height);p.Normal=new NativeRect{Left=area.Left+10,Top=area.Top+10,Right=area.Left+10+w,Bottom=area.Top+10+height};}
+        internal static Rectangle SteamNormalBounds(Rectangle area,Size saved){
+            // Preserve a reasonable previous size, not the maximized/full-screen state.
+            int maxW=Math.Max(1,area.Width*4/5),maxH=Math.Max(1,area.Height*4/5);
+            int w=Math.Min(maxW,saved.Width>=320?saved.Width:Math.Max(1,area.Width*3/4));
+            int h=Math.Min(maxH,saved.Height>=240?saved.Height:Math.Max(1,area.Height*3/4));
+            return new Rectangle(area.Left+(area.Width-w)/2,area.Top+(area.Height-h)/2,w,h);
+        }
+        async Task RestoreSteamWindow(bool normalOnPc){
+            var saved=steamPlacement;steamPlacement=null;
+            if(!saved.HasValue&&!normalOnPc)return;
+            await Task.Delay(800);
+            for(int i=0;i<18;i++){
+                if(emergencyQueued)return;
+                await Task.Delay(350);
+                var h=FindSteam();if(h==IntPtr.Zero)continue;
+                var area=Screen.PrimaryScreen.WorkingArea;
+                if(normalOnPc){
+                    var size=Size.Empty;
+                    if(saved.HasValue){var n=saved.Value.Normal;size=new Size(Math.Max(0,n.Right-n.Left),Math.Max(0,n.Bottom-n.Top));}
+                    var target=SteamNormalBounds(area,size);
+                    // SW_SHOWNORMAL restores a maximized/minimized window; use screen
+                    // coordinates for SetWindowPos instead of WINDOWPLACEMENT workspace coordinates.
+                    ShowWindowAsync(h,1);
+                    await Task.Delay(250);
+                    if(emergencyQueued)return;
+                    if(FindSteam()!=h)continue;
+                    bool requested=SetWindowPos(h,new IntPtr(-2),target.X,target.Y,target.Width,target.Height,0x4010|0x0200);
+                    await Task.Delay(300);
+                    if(emergencyQueued)return;
+                    NativeRect actual;
+                    if(requested&&FindSteam()==h&&!IsZoomed(h)&&!IsIconic(h)&&GetWindowRect(h,out actual)){
+                        var bounds=Rectangle.FromLTRB(actual.Left,actual.Top,actual.Right,actual.Bottom);
+                        if(area.Contains(bounds)&&bounds.Width>0&&bounds.Height>0&&bounds.Width<area.Width&&bounds.Height<area.Height){
+                            Store.Log("Steam desktop restored to normal window: "+bounds);return;
+                        }
+                    }
+                    // Steam may still be recreating its desktop window after Big Picture.
+                    continue;
+                }
+                var p=saved.Value;var rect=p.Normal;var original=new Rectangle(rect.Left,rect.Top,Math.Max(100,rect.Right-rect.Left),Math.Max(100,rect.Bottom-rect.Top));
+                if(!Screen.AllScreens.Any(screen=>screen.WorkingArea.IntersectsWith(original))){int w=Math.Min(original.Width,area.Width),height=Math.Min(original.Height,area.Height);p.Normal=new NativeRect{Left=area.Left+10,Top=area.Top+10,Right=area.Left+10+w,Bottom=area.Top+10+height};}
                 SetWindowPlacement(h,ref p);Store.Log("Steam window placement restored.");return;
             }
+            if(normalOnPc)Store.Log("Steam desktop normal window could not be verified.");
         }
         readonly HashSet<IntPtr> knownGameWindows=new HashSet<IntPtr>();bool gameWatch;
         IntPtr retryGame=IntPtr.Zero;DateTime retryUntil;

@@ -160,6 +160,14 @@ namespace GameSwitch {
                     popup.Navigate(2);popup.Navigate(3);
                     Assert(selected==1,"quick menu selects without window focus or native button activation");
                 }
+                var work=new System.Drawing.Rectangle(0,0,2560,1440);
+                var desktop=MainForm.SteamNormalBounds(work,new System.Drawing.Size(3840,2160));
+                Assert(work.Contains(desktop)&&desktop.Width<=2048&&desktop.Height<=1152&&desktop.Top>0&&desktop.Bottom<work.Bottom,"Steam fullscreen placement clamped with taskbar clearance");
+                var otherWork=new System.Drawing.Rectangle(-1920,40,1920,1040);
+                var small=MainForm.SteamNormalBounds(otherWork,new System.Drawing.Size(1000,700));
+                Assert(otherWork.Contains(small)&&small.Size==new System.Drawing.Size(1000,700),"Steam retains moderate window size on nonzero work area");
+                var fallback=MainForm.SteamNormalBounds(work,System.Drawing.Size.Empty);
+                Assert(work.Contains(fallback)&&fallback.Width==1920&&fallback.Height==1080,"Steam normal bounds without prior snapshot");
                 TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 TestTrayLaunch(false);TestTrayLaunch(true);
