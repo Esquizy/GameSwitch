@@ -18,6 +18,11 @@ jobs:
       - name: Compile standalone Windows executable
         shell: cmd
         run: Build.cmd
+      - name: Run internal tests
+        shell: pwsh
+        run: |
+          $test = Start-Process -FilePath (Resolve-Path .\GameSwitch.exe).Path -ArgumentList "--self-test" -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Self-tests failed: $($test.ExitCode)" }
       - name: Verify executable and publish
         shell: pwsh
         env:
@@ -37,5 +42,5 @@ jobs:
             Write-Host "Release $tag already exists; published executables are immutable."
             exit 0
           }
-          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "GameSwitch $tag Beta" --notes "Single-file Windows 11 beta. Download GameSwitch.exe and run it. No archive or installer required."
+          gh release create $tag GameSwitch.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title "GameSwitch $tag" --notes-file CHANGELOG.md
           if ($LASTEXITCODE -ne 0) { throw 'Release failed' }

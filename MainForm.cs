@@ -371,6 +371,7 @@ namespace GameSwitch {
             padButtons=new Button[8];
             for(int i=0;i<8;i++){int ix=i;var b=Theme.Button(PadCaption(i));b.Width=430;b.Click+=(s,e)=>BeginLearn(ix);padButtons[i]=b;var clear=new ContextMenuStrip();clear.Items.Add("Снять назначение",null,(s,e)=>{cfg.Pads[ix]=null;Store.Save(cfg);padLearn=-1;controllers.Reset();UpdatePadButtons();RefreshState();});b.ContextMenuStrip=clear;Line(names[i],b);}
             var minimalPads=Theme.Button("Оставить основные кнопки");minimalPads.Width=300;minimalPads.Click+=(s,e)=>{for(int j=0;j<8;j++)if(j!=4&&j!=5&&j!=6)cfg.Pads[j]=null;Store.Save(cfg);padLearn=-1;controllers.Reset();UpdatePadButtons();RefreshState();};settingsFlow.Controls.Add(minimalPads);
+            var defaultPad=Theme.Button("Стандартное сочетание геймпада");defaultPad.Width=330;defaultPad.Click+=(s,e)=>{if(MessageBox.Show(this,"Оставить только стандартное быстрое переключение (Xbox / PlayStation)? Остальные назначения геймпада будут удалены.","GameSwitch",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;cfg.Pads=new PadBinding[8];cfg.Pads[4]=ControllerInput.DefaultQuickBinding();Store.Save(cfg);padLearn=-1;controllers.Reset();UpdatePadButtons();RefreshState();};settingsFlow.Controls.Add(defaultPad);
             var clearPads=Theme.Button("Очистить назначения геймпада");clearPads.Width=285;clearPads.Click+=(s,e)=>{if(MessageBox.Show(this,"Удалить все хоткеи геймпада?","GameSwitch",MessageBoxButtons.YesNo)==DialogResult.Yes){cfg.Pads=new PadBinding[8];Store.Save(cfg);padLearn=-1;UpdatePadButtons();if(controllers!=null)controllers.Reset();}};settingsFlow.Controls.Add(clearPads);
             Section("Steam и программа","Настройки применяются после сохранения. Игры не закрываются.");
             steam=Check("Запускать Steam Big Picture на ТВ",cfg.Steam);settingsFlow.Controls.Add(steam);focusGameCheck=Check("Выводить новые игры Steam поверх Big Picture на ТВ",cfg.FocusGames);settingsFlow.Controls.Add(focusGameCheck);
@@ -481,7 +482,7 @@ namespace GameSwitch {
                     if(DateTime.UtcNow>learnUntil){padLearn=-1;UpdatePadButtons();Report("Назначение отменено.");return;}
                     var bind=controllers.Learn(cfg.PadHoldMs);if(bind==null)return;
                     int i=padLearn;padLearn=-1;
-                    if(cfg.Pads.Where((p,j)=>j!=i&&p!=null&&p.Device==bind.Device&&p.Buttons==bind.Buttons).Any()){Report("Это сочетание уже назначено другому действию.",true);}
+                    if(cfg.Pads.Where((p,j)=>j!=i&&ControllerInput.Matches(p,bind.Device,bind.Buttons)).Any()){Report("Это сочетание уже назначено другому действию.",true);}
                     else{cfg.Pads[i]=bind;Store.Save(cfg);Report("Назначено: "+bind.Label);}
                     controllers.Reset();UpdatePadButtons();RefreshState();return;
                 }

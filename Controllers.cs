@@ -123,6 +123,17 @@ namespace GameSwitch {
             }
             return (name??"HID")+": "+String.Join(" + ",labels.ToArray());
         }
+        const string DefaultQuickDevice="DEFAULT_QUICK";
+        public static PadBinding DefaultQuickBinding(){
+            return new PadBinding{Device=DefaultQuickDevice,Mask="330",Label="LB + RB + View + Menu / L1 + R1 + Create + Options"};
+        }
+        static bool DefaultCompatible(string device){
+            return device=="XINPUT"||device=="HID:054C:05C4"||device=="HID:054C:09CC"||device=="HID:054C:0BA0"||device=="HID:054C:0CE6"||device=="HID:054C:0DF2";
+        }
+        public static bool Matches(PadBinding binding,string device,ulong mask){
+            if(binding==null||mask==0||binding.Buttons!=mask)return false;
+            return binding.Device==DefaultQuickDevice?DefaultCompatible(device):binding.Device==device;
+        }
         public static string Caption(PadBinding b){
             if(b==null)return "Не назначено";
             if(b.Device=="XINPUT"||(b.Device??"").StartsWith("HID:054C:"))return DescribeBinding(b.Device,b.Buttons);
@@ -144,7 +155,7 @@ namespace GameSwitch {
             var now=DateTime.UtcNow;
             foreach(var s in states.Values){
                 if(!s.Armed||s.Fired||s.Mask==0||(now-s.Since).TotalMilliseconds<holdMs)continue;
-                for(int i=0;i<bindings.Length;i++){var b=bindings[i];if(b!=null&&b.Device==s.Device&&b.Buttons==s.Mask){s.Fired=true;return i;}}
+                for(int i=0;i<bindings.Length;i++){var b=bindings[i];if(Matches(b,s.Device,s.Mask)){s.Fired=true;return i;}}
             }
             return -1;
         }
