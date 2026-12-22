@@ -8,26 +8,55 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
 namespace GameSwitch {
-    internal sealed class HolidayPanel : Control {
-        readonly Timer animation;
+    internal sealed class HolidayPanel : IDisposable {
+        readonly Form host;readonly Func<bool> enabled;readonly Timer animation;
+        readonly HashSet<Control> watched=new HashSet<Control>();
         readonly Random random=new Random(24);
-        readonly float[] x=new float[24],y=new float[24],speed=new float[24];
+        readonly float[] x=new float[64],y=new float[64],speed=new float[64];
+        bool active,disposed;
         public static bool InSeason(DateTime now){return (now.Month==12&&now.Day>=20)||(now.Month==1&&now.Day<=14);}
-        public HolidayPanel(){
-            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
-            BackColor=Theme.Bg;TabStop=false;
-            for(int i=0;i<x.Length;i++){x[i]=(float)random.NextDouble();y[i]=(float)random.NextDouble();speed[i]=0.002f+(float)random.NextDouble()*0.004f;}
-            animation=new Timer{Interval=80};animation.Tick+=(s,e)=>{if(!Visible||!InSeason(DateTime.Now)){animation.Stop();return;}for(int i=0;i<y.Length;i++){y[i]+=speed[i];if(y[i]>1)y[i]=0;}Invalidate();};
-            VisibleChanged+=(s,e)=>{if(Visible&&InSeason(DateTime.Now))animation.Start();else animation.Stop();};
+        public HolidayPanel(Form window,Func<bool> enabled){
+            host=window;this.enabled=enabled;
+            for(int i=0;i<x.Length;i++){x[i]=(float)random.NextDouble();y[i]=(float)random.NextDouble();speed[i]=0.0015f+(float)random.NextDouble()*0.003f;}
+            animation=new Timer{Interval=85};animation.Tick+=(s,e)=>Tick();
+            Watch(host);host.VisibleChanged+=VisibilityChanged;host.Resize+=VisibilityChanged;RefreshEnabled();
         }
-        protected override void OnPaint(PaintEventArgs e){
-            var g=e.Graphics;g.Clear(Theme.Bg);g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using(var snow=new SolidBrush(Color.FromArgb(110,185,221,248)))for(int i=0;i<x.Length;i++)g.FillEllipse(snow,x[i]*Width,y[i]*Height,2+i%3,2+i%3);
-            using(var tree=new SolidBrush(Color.FromArgb(83,175,134))){int h=Height/2;g.FillPolygon(tree,new[]{new Point(22,9),new Point(5,h+11),new Point(39,h+11)});g.FillPolygon(tree,new[]{new Point(22,19),new Point(1,h+20),new Point(43,h+20)});}
-            using(var trunk=new SolidBrush(Color.FromArgb(165,132,90)))g.FillRectangle(trunk,19,Height/2+20,7,8);
-            using(var font=Theme.Font(10,true))TextRenderer.DrawText(g,"С Новым годом!",font,new Rectangle(50,0,Math.Max(1,Width-52),Height),Theme.Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.EndEllipsis);
+        void VisibilityChanged(object sender,EventArgs e){RefreshEnabled();}
+        void Watch(Control c){
+            if(!watched.Add(c))return;
+            c.ControlAdded+=Added;c.Disposed+=Removed;
+            if(c is Form||c is Panel)c.Paint+=PaintBackground;
+            foreach(Control child in c.Controls)Watch(child);
         }
-        protected override void Dispose(bool disposing){if(disposing)animation.Dispose();base.Dispose(disposing);}
+        void Added(object sender,ControlEventArgs e){Watch(e.Control);}
+        void Removed(object sender,EventArgs e){var c=(Control)sender;c.ControlAdded-=Added;c.Disposed-=Removed;c.Paint-=PaintBackground;watched.Remove(c);}
+        bool Surface(Control c){return (c is Form||c is Panel)&&c.BackColor==Theme.Bg&&!c.IsDisposed&&c.Visible&&c.IsHandleCreated;}
+        void InvalidateBackgrounds(){foreach(var c in watched.ToArray())if(Surface(c))c.Invalidate(false);}
+        public void RefreshEnabled(){
+            if(disposed)return;bool next=enabled()&&InSeason(DateTime.Now)&&host.Visible&&host.WindowState!=FormWindowState.Minimized;
+            if(next==active)return;active=next;if(active)animation.Start();else animation.Stop();InvalidateBackgrounds();
+        }
+        void Tick(){
+            RefreshEnabled();if(!active)return;
+            for(int i=0;i<y.Length;i++){y[i]+=speed[i];if(y[i]>1){y[i]=0;x[i]=(float)random.NextDouble();}}
+            InvalidateBackgrounds();
+        }
+        internal static Rectangle SnowBounds(Rectangle r){r.Inflate(2,2);return r;}
+        void PaintBackground(object sender,PaintEventArgs e){
+            var surface=(Control)sender;if(!active||!Surface(surface)||host.ClientSize.Width<1||host.ClientSize.Height<1)return;
+            var origin=host.PointToClient(surface.PointToScreen(Point.Empty));var g=e.Graphics;var state=g.Save();
+            try{
+                // Each panel paints its own empty area; never paint over a child, including labels.
+                foreach(Control child in surface.Controls)if(child.Visible)g.ExcludeClip(SnowBounds(child.Bounds));
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using(var brush=new SolidBrush(Color.FromArgb(110,185,221,248)))
+                    for(int i=0;i<x.Length;i++){float px=x[i]*host.ClientSize.Width-origin.X,py=y[i]*host.ClientSize.Height-origin.Y;float size=2+i%4;if(px>=-size&&py>=-size&&px<surface.Width&&py<surface.Height)g.FillEllipse(brush,px,py,size,size);}
+            }finally{g.Restore(state);}
+        }
+        public void Dispose(){
+            if(disposed)return;disposed=true;animation.Stop();animation.Dispose();host.VisibleChanged-=VisibilityChanged;host.Resize-=VisibilityChanged;
+            foreach(var c in watched.ToArray())Removed(c,EventArgs.Empty);
+        }
     }
     internal sealed class PortableMode {
         public string Name {get;set;}

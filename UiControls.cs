@@ -7,6 +7,7 @@ using System.Drawing.Drawing2D;
 namespace GameSwitch {
     internal class RoundedButton : Button {
         bool hover,pressed;
+        public bool WrapText {get;set;}
         public RoundedButton(){
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
             MouseEnter+=(s,e)=>{hover=true;Invalidate();};MouseLeave+=(s,e)=>{hover=false;pressed=false;Invalidate();};
@@ -24,7 +25,7 @@ namespace GameSwitch {
             using(var pen=new Pen(Focused?Theme.Accent:FlatAppearance.BorderColor.IsEmpty?Theme.Edge:FlatAppearance.BorderColor)){
                 g.FillPath(brush,path);if(FlatAppearance.BorderSize>0||Focused)g.DrawPath(pen,path);
             }
-            var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
+            var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|(WrapText?TextFormatFlags.WordBreak:TextFormatFlags.SingleLine);
             flags|=TextAlign==ContentAlignment.MiddleLeft||TextAlign==ContentAlignment.TopLeft||TextAlign==ContentAlignment.BottomLeft?TextFormatFlags.Left:TextAlign==ContentAlignment.MiddleRight?TextFormatFlags.Right:TextFormatFlags.HorizontalCenter;
             TextRenderer.DrawText(g,Text,Font,new Rectangle(8,0,Math.Max(1,Width-16),Height),Enabled?ForeColor:Theme.Sub,flags);
         }

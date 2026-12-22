@@ -34,26 +34,67 @@ namespace GameSwitch {
     }
     internal sealed partial class MainForm {
         Label emergencyHint;DarkCombo closeChoice;
-        FlowLayoutPanel sideNav;ToolTip settingsTips;QuickMenu quickMenu;
+        Panel sideNav,sideViewport;ScrollTrack sideScroll;bool arrangingNav;ToolTip settingsTips;QuickMenu quickMenu;
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+        Button maximizeButton;
+        const int ThickFrame=0x00040000, CaptionStyle=0x00C00000, SystemMenu=0x00080000, MinBox=0x00020000, MaxBox=0x00010000;
+        protected override CreateParams CreateParams{
+            get{var p=base.CreateParams;p.Style&=~unchecked((int)0x80000000);p.Style|=ThickFrame|CaptionStyle|SystemMenu|MinBox|MaxBox;return p;}
+        }
+        [StructLayout(LayoutKind.Sequential)] struct FrameRect {public int Left,Top,Right,Bottom;}
+        [StructLayout(LayoutKind.Sequential)] struct FramePoint {public int X,Y;}
+        [StructLayout(LayoutKind.Sequential)] struct FrameMinMax {public FramePoint Reserved,MaxSize,MaxPosition,MinTrackSize,MaxTrackSize;}
+        [StructLayout(LayoutKind.Sequential)] struct FrameMonitorInfo {public int Size;public FrameRect Monitor,Work;public uint Flags;}
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd,uint flags);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref FrameRect r,uint flags);
+        [DllImport("user32.dll",CharSet=CharSet.Auto)] static extern bool GetMonitorInfo(IntPtr monitor,ref FrameMonitorInfo info);
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
+        bool FrameMessage(ref Message m){
+            if(m.Msg!=0x83)return false; // WM_NCCALCSIZE: our client area includes the caption.
+            if(m.LParam!=IntPtr.Zero&&IsZoomed(m.HWnd)){
+                var rect=(FrameRect)Marshal.PtrToStructure(m.LParam,typeof(FrameRect));var info=new FrameMonitorInfo{Size=Marshal.SizeOf(typeof(FrameMonitorInfo))};
+                if(GetMonitorInfo(MonitorFromRect(ref rect,2),ref info)){
+                    rect.Left=Math.Max(rect.Left,info.Work.Left);rect.Top=Math.Max(rect.Top,info.Work.Top);
+                    rect.Right=Math.Min(rect.Right,info.Work.Right);rect.Bottom=Math.Min(rect.Bottom,info.Work.Bottom);
+                    Marshal.StructureToPtr(rect,m.LParam,false);
+                }
+            }
+            m.Result=IntPtr.Zero;return true;
+        }
+        void UpdateFramePadding(){
+            var wanted=new Padding(WindowState==FormWindowState.Maximized?0:7);if(Padding!=wanted)Padding=wanted;
+            if(maximizeButton!=null){maximizeButton.Text=WindowState==FormWindowState.Maximized?"❐":"□";maximizeButton.AccessibleName=WindowState==FormWindowState.Maximized?"Восстановить":"Развернуть";}
+        }
+        internal static int FrameHit(Point p,Size size,int border){
+            bool left=p.X<border,right=p.X>=size.Width-border,top=p.Y<border,bottom=p.Y>=size.Height-border;
+            return top?(left?13:right?14:12):bottom?(left?16:right?17:15):left?10:right?11:1;
+        }
         Panel AddTitleBar(){
-            FormBorderStyle=FormBorderStyle.None;
             var bar=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0),BackColor=Theme.Panel};
             var label=Theme.Label("GameSwitch   ·   DEV",10,true,Theme.Sub);label.Location=new Point(14,9);bar.Controls.Add(label);
-            Action maximize=()=>{if(WindowState==FormWindowState.Maximized)WindowState=FormWindowState.Normal;else{MaximizedBounds=Screen.FromControl(this).WorkingArea;WindowState=FormWindowState.Maximized;}};
-            Action<Control> drag=c=>{c.MouseDown+=(o,e)=>{if(e.Button==MouseButtons.Left&&WindowState!=FormWindowState.Maximized){ReleaseCapture();SendMessage(Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};c.DoubleClick+=(o,e)=>maximize();};
+            Action maximize=()=>{WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;};
+            Action<Control> drag=c=>{c.MouseDown+=(o,e)=>{if(e.Button==MouseButtons.Left){if(e.Clicks>1){maximize();return;}var pt=c.PointToScreen(e.Location);ReleaseCapture();SendMessage(Handle,0xA1,new IntPtr(2),new IntPtr((pt.Y<<16)|(pt.X&65535)));}};};
             drag(bar);drag(label);
             var buttons=new TableLayoutPanel{Dock=DockStyle.Right,Width=147,ColumnCount=3,RowCount=1,Margin=new Padding(0),Padding=new Padding(0,4,0,4)};
             for(int i=0;i<3;i++)buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,49));
             string[] glyphs={"−","□","×"};Action[] commands={ ()=>WindowState=FormWindowState.Minimized,maximize,Close};
-            for(int i=0;i<3;i++){int j=i;var b=Theme.Button(glyphs[i]);b.Dock=DockStyle.Fill;b.Margin=new Padding(3,0,3,0);b.FlatAppearance.BorderSize=0;b.Font=Theme.Font(14);b.AccessibleName=new[]{"Свернуть","Развернуть","Закрыть"}[i];if(i==2)b.FlatAppearance.MouseOverBackColor=Color.FromArgb(150,53,64);b.Click+=(o,e)=>commands[j]();buttons.Controls.Add(b,i,0);}
+            for(int i=0;i<3;i++){int j=i;var b=Theme.Button(glyphs[i]);b.Dock=DockStyle.Fill;b.Margin=new Padding(3,0,3,0);b.FlatAppearance.BorderSize=0;b.Font=Theme.Font(14);b.AccessibleName=new[]{"Свернуть","Развернуть","Закрыть"}[i];if(i==1)maximizeButton=b;if(i==2)b.FlatAppearance.MouseOverBackColor=Color.FromArgb(150,53,64);b.Click+=(o,e)=>commands[j]();buttons.Controls.Add(b,i,0);}
             bar.Controls.Add(buttons);return bar;
         }
         void ResizeHit(ref Message m){
-            if(m.Msg!=0x84||WindowState==FormWindowState.Maximized||m.Result.ToInt32()!=1)return;
-            long l=m.LParam.ToInt64();var p=PointToClient(new Point((short)(l&65535),(short)((l>>16)&65535)));bool left=p.X<6,right=p.X>=ClientSize.Width-6,top=p.Y<6,bottom=p.Y>=ClientSize.Height-6;
-            int hit=top?(left?13:right?14:12):bottom?(left?16:right?17:15):left?10:right?11:1;m.Result=new IntPtr(hit);
+            if(m.Msg==0x24&&m.LParam!=IntPtr.Zero){ // WM_GETMINMAXINFO
+                var info=new FrameMonitorInfo{Size=Marshal.SizeOf(typeof(FrameMonitorInfo))};
+                if(GetMonitorInfo(MonitorFromWindow(m.HWnd,2),ref info)){
+                    var bounds=(FrameMinMax)Marshal.PtrToStructure(m.LParam,typeof(FrameMinMax));
+                    bounds.MaxPosition=new FramePoint{X=info.Work.Left-info.Monitor.Left,Y=info.Work.Top-info.Monitor.Top};
+                    bounds.MaxSize=new FramePoint{X=info.Work.Right-info.Work.Left,Y=info.Work.Bottom-info.Work.Top};
+                    Marshal.StructureToPtr(bounds,m.LParam,false);
+                }return;
+            }
+            if(m.Msg!=0x84||WindowState==FormWindowState.Maximized)return;
+            long l=m.LParam.ToInt64();var p=PointToClient(new Point((short)(l&65535),(short)((l>>16)&65535)));
+            int hit=FrameHit(p,ClientSize,7);m.Result=new IntPtr(hit);
         }
         void ClosingChoice(object sender,FormClosingEventArgs e){
             if(e.CloseReason!=CloseReason.UserClosing||exit)return;
@@ -75,22 +116,47 @@ namespace GameSwitch {
         TableLayoutPanel settingsGrid;Panel settingsBody;readonly List<Control> sectionAnchors=new List<Control>();readonly List<Button> sectionButtons=new List<Button>();readonly List<FlowLayoutPanel> sectionPages=new List<FlowLayoutPanel>();
         void AddSettingsNav(){
             settingsGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=2,Margin=new Padding(0),Padding=new Padding(0)};
-            settingsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,185));settingsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            settingsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,244));settingsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             settingsGrid.RowStyles.Add(new RowStyle(SizeType.Percent,100));settingsGrid.RowStyles.Add(new RowStyle(SizeType.Absolute,50));
-            sideNav=new FlowLayoutPanel{Dock=DockStyle.Fill,Margin=new Padding(0),Padding=new Padding(0,0,10,0),FlowDirection=FlowDirection.TopDown,WrapContents=false,BackColor=Theme.Bg,AutoScroll=true};
+            var sidebar=new TableLayoutPanel{Dock=DockStyle.Fill,Margin=new Padding(0),ColumnCount=2,RowCount=1,BackColor=Theme.Bg};
+            sidebar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));sidebar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,15));
+            sideViewport=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0),BackColor=Theme.Bg};
+            sideNav=new Panel{Location=Point.Empty,Margin=new Padding(0),BackColor=Theme.Bg};
+            sideScroll=new ScrollTrack{Dock=DockStyle.Fill,Margin=new Padding(0)};
+            sideViewport.Controls.Add(sideNav);sidebar.Controls.Add(sideViewport,0,0);sidebar.Controls.Add(sideScroll,1,0);
+            sideViewport.Resize+=(s,e)=>LayoutSideNav();sideScroll.Scrolled+=v=>sideNav.Top=-v;
+            sideViewport.MouseWheel+=(s,e)=>ScrollSide(e);sideNav.MouseWheel+=(s,e)=>ScrollSide(e);
             settingsBody=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0),Padding=new Padding(16,0,0,0),BackColor=Theme.Bg};
             var viewportGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
             viewportGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));viewportGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,15));
             settingsViewport.Margin=new Padding(0);settingsScroll.Dock=DockStyle.Fill;settingsScroll.Margin=new Padding(0);
             viewportGrid.Controls.Add(settingsViewport,0,0);viewportGrid.Controls.Add(settingsScroll,1,0);settingsBody.Controls.Add(viewportGrid);
-            settingsGrid.Controls.Add(sideNav,0,0);settingsGrid.SetRowSpan(sideNav,2);settingsGrid.Controls.Add(settingsBody,1,0);settings.Controls.Add(settingsGrid);
+            settingsGrid.Controls.Add(sidebar,0,0);settingsGrid.SetRowSpan(sidebar,2);settingsGrid.Controls.Add(settingsBody,1,0);settings.Controls.Add(settingsGrid);
             settingsTips=new ToolTip{OwnerDraw=true,AutoPopDelay=10000,InitialDelay=350};
             settingsTips.Popup+=(s,e)=>{e.ToolTipSize=new Size(Math.Min(420,TextRenderer.MeasureText(settingsTips.GetToolTip(e.AssociatedControl),Theme.Font(10)).Width+24),50);};
             settingsTips.Draw+=(s,e)=>{e.Graphics.Clear(Theme.Panel);using(var p=new Pen(Theme.Edge))e.Graphics.DrawRectangle(p,0,0,e.Bounds.Width-1,e.Bounds.Height-1);TextRenderer.DrawText(e.Graphics,e.ToolTipText,Theme.Font(10),new Rectangle(9,4,e.Bounds.Width-18,e.Bounds.Height-8),Theme.Ink,TextFormatFlags.WordBreak|TextFormatFlags.VerticalCenter);};
         }
+        void ScrollSide(MouseEventArgs e){if(sideScroll!=null)sideScroll.SetValue(sideScroll.Value-e.Delta/120*72);if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;}
+        void BindSidebarControl(Control c){
+            c.MouseWheel+=(s,e)=>ScrollSide(e);
+            c.Enter+=(s,e)=>{if(c.Top<sideScroll.Value)sideScroll.SetValue(c.Top);else if(c.Bottom>sideScroll.Value+sideViewport.Height)sideScroll.SetValue(c.Bottom-sideViewport.Height);};
+        }
+        void LayoutSideNav(){
+            if(arrangingNav||sideNav==null||sideViewport==null||sideScroll==null||!sideViewport.Visible)return;
+            arrangingNav=true;sideNav.SuspendLayout();
+            try{
+                int y=0,w=Math.Max(1,sideViewport.ClientSize.Width-5);
+                sideNav.Width=sideViewport.ClientSize.Width;
+                foreach(Control c in sideNav.Controls)if(c.Visible){
+                    c.SetBounds(0,y,w,c is ToggleCheck?35:Math.Max(37,TextRenderer.MeasureText(c.Text,c.Font,new Size(w-16,0),TextFormatFlags.WordBreak).Height+15));
+                    y=c.Bottom+5;
+                }
+                sideNav.Height=y;sideScroll.SetRange(y,sideViewport.Height);sideNav.Top=-sideScroll.Value;
+            }finally{sideNav.ResumeLayout(false);arrangingNav=false;}
+        }
         void AddSectionLink(string title,Control anchor){
             int index=sectionAnchors.Count;sectionAnchors.Add(anchor);
-            var b=Theme.Button(title);b.Width=174;b.Height=37;b.TextAlign=ContentAlignment.MiddleLeft;b.Click+=(s,e)=>SelectSettingsSection(index);sectionButtons.Add(b);sideNav.Controls.Add(b);
+            var b=Theme.Button(title);((RoundedButton)b).WrapText=true;b.Width=224;b.Height=37;b.TextAlign=ContentAlignment.MiddleLeft;b.Click+=(s,e)=>SelectSettingsSection(index);sectionButtons.Add(b);sideNav.Controls.Add(b);BindSidebarControl(b);
         }
         void FinalizeSettingsPages(){
             var original=settingsFlow;var children=original.Controls.Cast<Control>().ToArray();int section=-1;
@@ -101,9 +167,9 @@ namespace GameSwitch {
             }
             settingsViewport.Controls.Remove(original);original.Dispose();
             foreach(var flow in sectionPages){settingsViewport.Controls.Add(flow);flow.SizeChanged+=(s,e)=>{if(Object.ReferenceEquals(settingsFlow,flow))UpdateScrollRange();};flow.MouseWheel+=(s,e)=>ScrollWheel(e);BindScrollEvents(flow);}
-            var advanced=new ToggleCheck("Расширенные",false);advanced.Width=174;sideNav.Controls.Add(advanced);
+            var advanced=new ToggleCheck("Расширенные",false);advanced.Width=224;sideNav.Controls.Add(advanced);BindSidebarControl(advanced);
             var advancedNames=new[]{"Ручная настройка","Расширенные параметры","Уведомления","Дополнительные режимы","Диагностика"};
-            Action filter=()=>{foreach(var b in sectionButtons)b.Visible=advanced.Checked||!advancedNames.Contains(b.Text);if(!advanced.Checked&&sectionButtons.Count>0&&sectionPages.IndexOf(settingsFlow)>=0&&advancedNames.Contains(sectionButtons[sectionPages.IndexOf(settingsFlow)].Text))SelectSettingsSection(0);};
+            Action filter=()=>{foreach(var b in sectionButtons)b.Visible=advanced.Checked||!advancedNames.Contains(b.Text);if(!advanced.Checked&&sectionButtons.Count>0&&sectionPages.IndexOf(settingsFlow)>=0&&advancedNames.Contains(sectionButtons[sectionPages.IndexOf(settingsFlow)].Text))SelectSettingsSection(0);LayoutSideNav();};
             advanced.CheckedChanged+=(s,e)=>filter();SelectSettingsSection(0);filter();
         }
         void SelectSettingsSection(int index){
@@ -111,7 +177,7 @@ namespace GameSwitch {
             settingsFlow=sectionPages[index];foreach(var p in sectionPages)p.Visible=Object.ReferenceEquals(p,settingsFlow);
             settingsFlow.BringToFront();settingsScroll.SetValue(0);settingsFlow.Top=0;
             for(int i=0;i<sectionButtons.Count;i++){sectionButtons[i].BackColor=i==index?Theme.Accent:Theme.Panel;sectionButtons[i].ForeColor=i==index?Theme.Bg:Theme.Ink;}
-            settingsViewport.ResumeLayout(true);ResizeSettings();
+            settingsViewport.ResumeLayout(true);ResizeSettings();LayoutSideNav();
         }
         string HelpFor(string name){
             if(name.Contains("удержания"))return "Сколько секунд удерживать комбинацию, чтобы случайно не переключить экран.";
@@ -127,7 +193,14 @@ namespace GameSwitch {
         void ShowChanges(){
             if(changesPage==null){
                 changesPage=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
-                var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(0,4,12,10)};
+                var viewport=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
+                var track=new ScrollTrack{Dock=DockStyle.Right};
+                var flow=new FlowLayoutPanel{Location=Point.Empty,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(0,4,12,10),BackColor=Theme.Bg};
+                Action updateRange=()=>{track.SetRange(flow.Height,viewport.Height);flow.Top=-track.Value;};
+                track.Scrolled+=v=>flow.Top=-v;
+                MouseEventHandler wheel=(s,e)=>{track.SetValue(track.Value-e.Delta/120*72);if(e is HandledMouseEventArgs)((HandledMouseEventArgs)e).Handled=true;};
+                viewport.MouseWheel+=wheel;flow.MouseWheel+=wheel;
+                flow.SizeChanged+=(s,e)=>updateRange();
                 var blocks=new List<Panel>();
                 using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("GameSwitch.Changelog"))using(var reader=new StreamReader(stream)){
                     var versions=reader.ReadToEnd().Replace("\r","").Split(new[]{"\n## "},StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
@@ -136,11 +209,11 @@ namespace GameSwitch {
                         var body=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Location=new Point(15,48),Padding=new Padding(0,0,0,8),BackColor=Theme.Panel};
                         var toggle=Theme.Button((blocks.Count==0?"−  ":"+  ")+lines[0]);toggle.TextAlign=ContentAlignment.MiddleLeft;toggle.Dock=DockStyle.Top;toggle.Height=40;toggle.Margin=new Padding(0);toggle.FlatAppearance.BorderSize=0;
                         foreach(var raw in lines.Skip(1)){var line=raw.Trim();if(line.Length==0)continue;bool group=line.StartsWith("###");var l=Theme.Label(group?line.TrimStart('#',' '):line,group?12:10,group,group?Theme.Accent:Theme.Ink);l.AutoSize=true;l.MaximumSize=new Size(650,0);l.Margin=new Padding(0,3,0,6);body.Controls.Add(l);}
-                        bool expanded=blocks.Count==0;Action resize=()=>{card.Width=Math.Max(230,flow.ClientSize.Width-24);body.Width=card.Width-30;foreach(Label l in body.Controls)l.MaximumSize=new Size(Math.Max(180,body.Width-8),0);body.PerformLayout();body.Visible=expanded;card.Height=expanded?body.PreferredSize.Height+58:53;};
-                        toggle.Click+=(o,e)=>{expanded=!expanded;toggle.Text=(expanded?"−  ":"+  ")+lines[0];resize();};card.Controls.Add(body);card.Controls.Add(toggle);flow.Controls.Add(card);blocks.Add(card);flow.Resize+=(o,e)=>resize();resize();
+                        bool expanded=blocks.Count==0;Action resize=()=>{card.Width=Math.Max(230,viewport.ClientSize.Width-16);body.Width=card.Width-30;foreach(Label l in body.Controls)l.MaximumSize=new Size(Math.Max(180,body.Width-8),0);body.PerformLayout();body.Visible=expanded;card.Height=expanded?body.PreferredSize.Height+58:53;};
+                        toggle.Click+=(o,e)=>{expanded=!expanded;toggle.Text=(expanded?"−  ":"+  ")+lines[0];resize();};card.Controls.Add(body);card.Controls.Add(toggle);flow.Controls.Add(card);blocks.Add(card);viewport.Resize+=(o,e)=>{resize();updateRange();};card.MouseWheel+=wheel;body.MouseWheel+=wheel;toggle.MouseWheel+=wheel;foreach(Control child in body.Controls)child.MouseWheel+=wheel;resize();
                     }
                 }
-                changesPage.Controls.Add(flow);pageHost.Controls.Add(changesPage);
+                var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,15));viewport.Margin=track.Margin=new Padding(0);track.Dock=DockStyle.Fill;viewport.Controls.Add(flow);grid.Controls.Add(viewport,0,0);grid.Controls.Add(track,1,0);changesPage.Controls.Add(grid);pageHost.Controls.Add(changesPage);updateRange();
             }
             home.Visible=false;settings.Visible=false;UpdateUpdateUi();changesPage.Visible=true;changesPage.BringToFront();homeNav.BackColor=settingsNav.BackColor=Theme.Panel;homeNav.ForeColor=settingsNav.ForeColor=Theme.Ink;if(changesNav!=null){changesNav.BackColor=Theme.Accent;changesNav.ForeColor=Theme.Bg;}
         }

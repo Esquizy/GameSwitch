@@ -206,9 +206,9 @@ namespace GameSwitch {
             if(cfg.Startup)try{RepairStartup(true);}catch(Exception ex){Store.Log("Startup path: "+ex.Message);}
             try { pc=DisplayProfile.Load(Store.Pc);tv=DisplayProfile.Load(Store.Tv);combined=DisplayProfile.Load(Store.Combined); } catch(Exception ex){Store.Log(ex.ToString());lastStatus="Ошибка чтения профиля: "+ex.Message;}
             Text="GameSwitch · DEV"; Font=Theme.Font(10); BackColor=Theme.Bg; ForeColor=Theme.Ink;
-            StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(1160,820); MinimumSize=new Size(930,700);
+            FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(1160,820); MinimumSize=new Size(720,500); Padding=new Padding(7);
             AutoScaleMode=AutoScaleMode.Font; Icon=Theme.MakeIcon();
-            CreateLayout(); MakeTray();
+            CreateLayout(); holiday=new HolidayPanel(this,()=>cfg.HolidayEffects); MakeTray();
             controllers=new ControllerInput(Handle);padTimer=new System.Windows.Forms.Timer{Interval=50};padTimer.Tick+=(s,e)=>PollPads();padTimer.Start();
             Shown+=async (sender,e)=>{
                 try {
@@ -228,12 +228,13 @@ namespace GameSwitch {
                 }catch(Exception ex){Report(ex.Message,true);}
             };
             FormClosing+=ClosingChoice;
-            FormClosed+=(s,e)=>{refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
-            Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
+            FormClosed+=(s,e)=>{if(holiday!=null)holiday.Dispose();refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
+            Resize+=(s,e)=>{UpdateFramePadding();if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
             refresh=new System.Windows.Forms.Timer{Interval=3000};refresh.Tick+=(s,e)=>{if(!busy&&!testingController){if(Visible)RefreshState();else if(DateTime.UtcNow>=nextScreenScan){nextScreenScan=DateTime.UtcNow.AddSeconds(9);try{RefreshBindings(Discovery.Detect());}catch{}}}WatchGameWindows();if(cfg.AutoUpdate&&!busy&&!testingController&&!checkingUpdate&&DateTime.UtcNow>=nextUpdate){nextUpdate=DateTime.UtcNow.AddHours(1);CheckUpdates(false);}};refresh.Start();
         }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e);int val=1;try{DwmSetWindowAttribute(Handle,20,ref val,4);}catch{} }
         protected override void WndProc(ref Message m) {
+            if(FrameMessage(ref m))return;
             if(controllers!=null){try{if(m.Msg==0x00ff)controllers.Raw(m.LParam);else if(m.Msg==0x00fe&&m.WParam.ToInt64()==2)controllers.Remove(m.LParam);}catch(Exception ex){Store.Log("Controller: "+ex.Message);}}
             if(m.Msg==0x0312 && !testingController) {
                 int id=m.WParam.ToInt32(); if(VersionInfo.IsDev)Store.Log("Hotkey keyboard action #"+id);
@@ -277,18 +278,20 @@ namespace GameSwitch {
         }
         void ShowWindow(){if(IsDisposed)return;Show();WindowState=FormWindowState.Normal;Activate();UpdateUpdateUi();}
         void CreateLayout(){
-            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(24,18,24,16),ColumnCount=1,RowCount=5,BackColor=Theme.Bg};
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,45));root.RowStyles.Add(new RowStyle(SizeType.Absolute,83));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));
+            var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=Theme.Bg,Margin=new Padding(0)};
+            shell.RowStyles.Add(new RowStyle(SizeType.Absolute,40));shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(17,0,17,9),Margin=new Padding(0),ColumnCount=1,RowCount=4,BackColor=Theme.Bg};
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,83));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));
             root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
-            Controls.Add(root);root.Controls.Add(AddTitleBar(),0,0);
+            Controls.Add(shell);shell.Controls.Add(AddTitleBar(),0,0);shell.Controls.Add(root,0,1);
             var header=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,9,0,0)};
             var brand=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom,Width=58,Height=58,Margin=new Padding(0,0,14,0)};header.Controls.Add(brand);
             var brandText=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=440,Height=68,Margin=new Padding(0)};
-            brandText.Controls.Add(Theme.Label("GameSwitch  /  DEV",25,true));brandText.Controls.Add(Theme.Label("Играй там, где удобно",10,false,Theme.Sub));header.Controls.Add(brandText);var headerHost=new TableLayoutPanel{Dock=DockStyle.Fill,Margin=new Padding(0),ColumnCount=2,RowCount=1};headerHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));headerHost.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,245));headerHost.Controls.Add(header,0,0);holiday=new HolidayPanel{Dock=DockStyle.Fill,Visible=cfg.HolidayEffects&&HolidayPanel.InSeason(DateTime.Now)};headerHost.Controls.Add(holiday,1,0);root.Controls.Add(headerHost,0,1);
+            brandText.Controls.Add(Theme.Label("GameSwitch  /  DEV",25,true));brandText.Controls.Add(Theme.Label("Играй там, где удобно",10,false,Theme.Sub));header.Controls.Add(brandText);root.Controls.Add(header,0,0);
             var nav=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
             homeNav=Theme.Button("Режимы",true);homeNav.Width=120;settingsNav=Theme.Button("Настройки");settingsNav.Width=134;
-            homeNav.Click+=(s,e)=>ShowPage(false);settingsNav.Click+=(s,e)=>ShowPage(true);nav.Controls.Add(homeNav);nav.Controls.Add(settingsNav);changesNav=Theme.Button("Что нового");changesNav.Width=135;changesNav.Click+=(s,e)=>ShowChanges();nav.Controls.Add(changesNav);root.Controls.Add(nav,0,2);
-            pageHost=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0)};root.Controls.Add(pageHost,0,3);
+            homeNav.Click+=(s,e)=>ShowPage(false);settingsNav.Click+=(s,e)=>ShowPage(true);nav.Controls.Add(homeNav);nav.Controls.Add(settingsNav);changesNav=Theme.Button("Что нового");changesNav.Width=135;changesNav.Click+=(s,e)=>ShowChanges();nav.Controls.Add(changesNav);root.Controls.Add(nav,0,1);
+            pageHost=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0)};root.Controls.Add(pageHost,0,2);
             BuildHome(); BuildSettings(); ShowPage(false);
             var foot=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(0,8,0,0),Margin=new Padding(0)};
             status=Theme.Label(lastStatus,9,false,Theme.Sub);status.AutoEllipsis=true;status.AutoSize=false;status.Height=25;status.Width=740;
@@ -301,9 +304,9 @@ namespace GameSwitch {
             updateBannerButton=Theme.Button("Обновить");updateBannerButton.Dock=DockStyle.Right;updateBannerButton.Width=108;updateBannerButton.Margin=new Padding(0);updateBannerButton.Click+=(s,e)=>CheckUpdates(true);
             updateBannerText=Theme.Label("",9,true,Theme.Accent);updateBannerText.AutoSize=false;updateBannerText.Dock=DockStyle.Fill;updateBannerText.TextAlign=ContentAlignment.MiddleLeft;updateBannerText.Padding=new Padding(10,0,0,0);
             updateBanner.Controls.Add(updateBannerText);updateBanner.Controls.Add(updateBannerButton);footerGrid.Controls.Add(updateBanner,1,0);
-            root.Controls.Add(footerGrid,0,4);UpdateUpdateUi();
+            root.Controls.Add(footerGrid,0,3);UpdateUpdateUi();
         }
-        TableLayoutPanel modeGrid;Control[] modeHolders;FlowLayoutPanel optionalModes;
+        TableLayoutPanel modeGrid;Control[] modeHolders;FlowLayoutPanel optionalModes; int modeColumns,modeCount;
         void BuildHome(){
             home=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
             var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
@@ -324,16 +327,23 @@ namespace GameSwitch {
             }
             table.Controls.Add(modeGrid,0,1);
             optionalModes=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,WrapContents=true,Margin=new Padding(4,0,4,0)};
-            table.Controls.Add(optionalModes,0,2);home.Controls.Add(table);pageHost.Controls.Add(home);LayoutModes();
+            table.Controls.Add(optionalModes,0,2);home.Controls.Add(table);pageHost.Controls.Add(home);home.Resize+=(s,e)=>ArrangeModeCards();LayoutModes();
+        }
+        void ArrangeModeCards(){
+            if(modeGrid==null||optionalModes==null||modeHolders==null||modeHolders.Any(x=>x==null))return;
+            int count=cfg.ExtraModes?4:3,columns=cfg.ExtraModes?2:3;
+            if(columns==modeColumns&&count==modeCount)return;
+            modeColumns=columns;modeCount=count;
+            modeGrid.SuspendLayout();modeGrid.Controls.Clear();modeGrid.ColumnStyles.Clear();modeGrid.RowStyles.Clear();
+            modeGrid.ColumnCount=columns;modeGrid.RowCount=(count+columns-1)/columns;
+            for(int i=0;i<columns;i++)modeGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/columns));
+            for(int i=0;i<modeGrid.RowCount;i++)modeGrid.RowStyles.Add(new RowStyle(SizeType.Percent,100f/modeGrid.RowCount));
+            for(int i=0;i<count;i++)modeGrid.Controls.Add(modeHolders[i],i%columns,i/columns);
+            modeGrid.ResumeLayout(true);
         }
         void LayoutModes(){
             if(modeGrid==null)return;
-            modeGrid.SuspendLayout();modeGrid.Controls.Clear();modeGrid.ColumnStyles.Clear();modeGrid.RowStyles.Clear();
-            modeGrid.ColumnCount=cfg.ExtraModes?2:3;modeGrid.RowCount=cfg.ExtraModes?2:1;
-            for(int i=0;i<modeGrid.ColumnCount;i++)modeGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/modeGrid.ColumnCount));
-            for(int i=0;i<modeGrid.RowCount;i++)modeGrid.RowStyles.Add(new RowStyle(SizeType.Percent,100f/modeGrid.RowCount));
-            for(int i=0;i<(cfg.ExtraModes?4:3);i++)modeGrid.Controls.Add(modeHolders[i],i%modeGrid.ColumnCount,i/modeGrid.ColumnCount);
-            modeGrid.ResumeLayout(true);
+            ArrangeModeCards();
             foreach(Control c in optionalModes.Controls.Cast<Control>().ToArray())c.Dispose();
             if(cfg.ExtraModes)foreach(var profile in cfg.CustomProfiles){var p=profile;var b=Theme.Button(p.Name);b.Width=200;b.Click+=(s,e)=>RunMode(3,false,p);optionalModes.Controls.Add(b);}
             optionalModes.Visible=cfg.ExtraModes&&optionalModes.Controls.Count>0;
@@ -397,7 +407,7 @@ namespace GameSwitch {
             steam=Check("Запускать Steam Big Picture на ТВ",cfg.Steam);settingsFlow.Controls.Add(steam);focusGameCheck=Check("Выводить новые игры Steam поверх Big Picture на ТВ",cfg.FocusGames);settingsFlow.Controls.Add(focusGameCheck);
             trayCheck=Check("Сворачивать в трей при минимизации",cfg.Tray);settingsFlow.Controls.Add(trayCheck);
             startup=Check("Запускаться вместе с Windows",cfg.Startup);settingsFlow.Controls.Add(startup);
-            holidayCheck=Check("Новогоднее оформление (в праздники)",cfg.HolidayEffects);settingsFlow.Controls.Add(holidayCheck);holidayCheck.CheckedChanged+=(s,e)=>{cfg.HolidayEffects=holidayCheck.Checked;if(holiday!=null)holiday.Visible=cfg.HolidayEffects&&HolidayPanel.InSeason(DateTime.Now);Store.Save(cfg);};
+            holidayCheck=Check("Новогоднее оформление (в праздники)",cfg.HolidayEffects);settingsFlow.Controls.Add(holidayCheck);holidayCheck.CheckedChanged+=(s,e)=>{cfg.HolidayEffects=holidayCheck.Checked;if(holiday!=null)holiday.RefreshEnabled();Store.Save(cfg);};
             Section("Расширенные параметры","Задержки и поведение окна.");
             delay=new DarkSlider{Minimum=1,Maximum=15,Step=1,Value=cfg.Delay};
             Line("Задержка запуска Steam",delay);
@@ -425,21 +435,34 @@ namespace GameSwitch {
             if(resizingSettings||settingsFlow==null||settingsViewport==null)return;
             resizingSettings=true;
             try{
-                int width=Math.Max(230,settingsViewport.ClientSize.Width-24);
-                settingsFlow.MaximumSize=new Size(width+12,0);settingsFlow.Width=width+12;
-                foreach(Control c in settingsFlow.Controls){
-                    var row=c as FlowLayoutPanel;
-                    if(row!=null){row.Width=width;if(row.Controls.Count==2){int labelWidth=Math.Min(260,width/2);row.Controls[0].Width=labelWidth;row.Controls[1].Width=Math.Max(80,Math.Min(610,width-labelWidth-15));}}
-                    var l=c as Label;if(l!=null&&!l.AutoSize)l.Width=width;
-                    if(c is ToggleCheck)c.Width=width;
-                    if(row==null)c.Margin=new Padding(0,c.Margin.Top,0,Math.Max(5,c.Margin.Bottom));
-                }
+                int width=Math.Max(100,settingsViewport.ClientSize.Width-12);
+                settingsFlow.SuspendLayout();
+                try{
+                    settingsFlow.MaximumSize=new Size(width+12,0);settingsFlow.Width=width+12;
+                    foreach(Control c in settingsFlow.Controls){
+                        var row=c as FlowLayoutPanel;
+                        if(row!=null&&row.Controls.Count==2){
+                            var caption=row.Controls[0];var input=row.Controls[1];
+                            bool narrow=width<470;
+                            row.Width=width;row.FlowDirection=narrow?FlowDirection.TopDown:FlowDirection.LeftToRight;
+                            caption.Width=narrow?width:Math.Min(260,width/2);caption.Height=narrow?Math.Max(23,TextRenderer.MeasureText(caption.Text,caption.Font,new Size(width,0),TextFormatFlags.WordBreak).Height+4):36;
+                            input.Width=narrow?width:Math.Max(80,Math.Min(610,width-caption.Width-10));
+                            input.Margin=new Padding(0,narrow?0:Math.Max(0,(36-input.Height)/2),0,0);
+                            row.Height=narrow?caption.Height+input.Height+5:Math.Max(46,input.Height+8);
+                        }
+                        var l=c as Label;
+                        if(l!=null){l.MaximumSize=new Size(width,0);if(!l.AutoSize){l.Width=width;l.Height=Math.Max(26,TextRenderer.MeasureText(l.Text,l.Font,new Size(width,0),TextFormatFlags.WordBreak).Height+8);}}
+                        if(c is ToggleCheck)c.Width=width;
+                        else if(c is Button){if(c.Tag==null)c.Tag=c.Width;if(c.Tag is int)c.Width=Math.Min(width,(int)c.Tag);}
+                        if(row==null)c.Margin=new Padding(0,c.Margin.Top,0,Math.Max(5,c.Margin.Bottom));
+                    }
+                }finally{settingsFlow.ResumeLayout(true);}
             }finally{resizingSettings=false;UpdateScrollRange();}
         }
 
         void ShowPage(bool showSettings){
             if(changesPage!=null)changesPage.Visible=false;if(changesNav!=null){changesNav.BackColor=Theme.Panel;changesNav.ForeColor=Theme.Ink;}
-            if(showSettings){settings.BringToFront();settings.Visible=true;home.Visible=false;ResizeSettings();UpdateProfileLabels();}
+            if(showSettings){settings.BringToFront();settings.Visible=true;home.Visible=false;LayoutSideNav();ResizeSettings();UpdateProfileLabels();}
             else{padLearn=-1;home.BringToFront();home.Visible=true;settings.Visible=false;UpdatePadButtons();}
             homeNav.BackColor=showSettings?Theme.Panel:Theme.Accent;homeNav.ForeColor=showSettings?Theme.Ink:Theme.Bg;
             settingsNav.BackColor=showSettings?Theme.Accent:Theme.Panel;settingsNav.ForeColor=showSettings?Theme.Bg:Theme.Ink;

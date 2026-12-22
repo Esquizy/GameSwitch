@@ -85,6 +85,8 @@ namespace GameSwitch {
                 var mapped=new Config{Remaps=new List<PadRemap>{new PadRemap{Binding=new PadBinding{Device="HID:1234:5678",Mask="10000"},Key=77,Action=-1},new PadRemap{Binding=new PadBinding{Device="XINPUT",Mask="3"},Action=6}}};
                 var restored=ser.Deserialize<Config>(ser.Serialize(mapped));Store.Normalize(restored);
                 Assert(restored.Remaps.Count==1&&restored.Remaps[0].Key==77&&PadRemap.Single(restored.Remaps[0].Binding.Buttons),"DEV mapping roundtrip and single-button validation");
+                Assert(MainForm.FrameHit(new System.Drawing.Point(1,1),new System.Drawing.Size(800,600),7)==13&&MainForm.FrameHit(new System.Drawing.Point(799,599),new System.Drawing.Size(800,600),7)==17&&MainForm.FrameHit(new System.Drawing.Point(400,300),new System.Drawing.Size(800,600),7)==1,"custom frame hit zones");
+                Assert(HolidayPanel.SnowBounds(new System.Drawing.Rectangle(10,10,20,20))==new System.Drawing.Rectangle(8,8,24,24),"snow exclusion padding");
                 TestDropDown();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
