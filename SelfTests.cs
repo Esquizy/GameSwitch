@@ -69,6 +69,14 @@ namespace GameSwitch {
                 Assert(Object.ReferenceEquals(refreshed,old)&&!refreshed.Targets.Contains(extra.Id),"automatic refresh never assigns new screen roles");
                 Assert(Discovery.Rebind(old,new List<ScreenTarget>(),out ids)==null&&old.Targets.Length==2,"no detected screens preserves saved profile");
                 Assert(Discovery.Rebind(null,new List<ScreenTarget>{a,b},out ids)==null,"automatic refresh never creates unconfigured profile");
+                Assert(Displays.ApplyFlags(0x20,true)==0x2a0&&Displays.ApplyFlags(0x20,false)==0xa0&&Displays.ApplyFlags(0x10,false)==0x90,"only full PC persistence adds database flag");
+                bool rejected=false;try{Displays.ApplyFlags(0x10,true);}catch(InvalidOperationException){rejected=true;}Assert(rejected,"path-only database saving rejected");
+                var pcFull=new DisplayProfile{Paths=p.Paths,Modes=new byte[DisplayProfile.ModeSize*2]};
+                var tvOnly=Discovery.Profile(new List<ScreenTarget>{extra},null);
+                Assert(Displays.CanPersistPc(pcFull,p,tvOnly),"exact PC targets may persist");
+                Assert(!Displays.CanPersistPc(p,p,tvOnly)&&!Displays.CanPersistPc(pcFull,tvOnly,p)&&!Displays.CanPersistPc(pcFull,p,p)&&!Displays.CanPersistPc(pcFull,null,tvOnly),"reject incomplete, mismatched and TV-overlapping layouts");
+                var bootSerializer=new JavaScriptSerializer();
+                Assert(bootSerializer.Deserialize<Config>("{}").PreferPcAtBoot&&!bootSerializer.Deserialize<Config>("{\"PreferPcAtBoot\":false}").PreferPcAtBoot,"boot priority migration and explicit opt-out");
                 var hp=new AudioDevice{Id="hp",Name="Headphones",State=1,FormFactor=3};
                 var tv=new AudioDevice{Id="tv",Name="Yandex TV",State=8,FormFactor=9};
                 var ghost=new AudioDevice{Id="ghost",Name="NVIDIA Output",State=8,FormFactor=9};

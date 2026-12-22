@@ -191,6 +191,7 @@ namespace GameSwitch {
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
         Config cfg; DisplayProfile pc,tv,combined;
+        CheckBox bootPcCheck;
         ModeCard[] cards; Label status,current,sub,pcInfo,tvInfo; ToolTip cardTips;
         Panel pageHost; Panel home,settings; Button homeNav,settingsNav;
         DarkCombo headphones,tvAudio; DarkSlider padHold; DarkCombo[] microphones; KeyField[] fields; CheckBox startup,steam,trayCheck,updateCheck,showAudio,padEnabled; Label updateInfo; Button updateButton; DarkSlider delay;
@@ -201,7 +202,7 @@ namespace GameSwitch {
         NavigationStrip navigation; Label lastUpdateLabel;
         bool checkingUpdate; ReleaseInfo availableUpdate; DateTime nextUpdate=DateTime.UtcNow.AddSeconds(5);
         string lastStatus="Сначала сохраните профили и выберите звук.";
-        public MainForm(bool hidden) {
+        public MainForm(bool hidden,bool startupLaunch=false) {
             startHidden=hidden; cfg=Store.Load();
             if(cfg.Startup)try{RepairStartup(true);}catch(Exception ex){Store.Log("Startup path: "+ex.Message);}
             try { pc=DisplayProfile.Load(Store.Pc);tv=DisplayProfile.Load(Store.Tv);combined=DisplayProfile.Load(Store.Combined); } catch(Exception ex){Store.Log(ex.ToString());lastStatus="Ошибка чтения профиля: "+ex.Message;}
@@ -222,6 +223,7 @@ namespace GameSwitch {
                         catch(Exception ex){Report("Не удалось восстановить: "+ex.Message,true);}
                         finally{busy=false;UpdateButtons();}
                     }
+                    if(cfg.PreferPcAtBoot&&!File.Exists(Store.Pending))await PrepareBootLayout(startupLaunch);
                     RefreshState();
                     if(startHidden&&hotkeysReady&&!File.Exists(Store.Pending))Hide();
                     else if(pc==null||tv==null)BeginInvoke(new Action(()=>QuickSetup()));
@@ -371,6 +373,9 @@ namespace GameSwitch {
             Section("Экраны","Найдём телевизор и мониторы автоматически. Подтвердите выбор или создайте ручные профили.");
             var automatic=Theme.Button("Найти экраны и настроить",true);automatic.Width=330;automatic.Click+=(s,e)=>QuickSetup();settingsFlow.Controls.Add(automatic);
             extraModesCheck=Check("Показывать дополнительные режимы (ПК + ТВ и свои)",cfg.ExtraModes);settingsFlow.Controls.Add(extraModesCheck);extraModesCheck.CheckedChanged+=(s,e)=>{cfg.ExtraModes=extraModesCheck.Checked;Store.Save(cfg);LayoutModes();};
+            bootPcCheck=Check("Приоритет мониторов при загрузке Windows",cfg.PreferPcAtBoot);settingsFlow.Controls.Add(bootPcCheck);
+            settingsTips.SetToolTip(bootPcCheck,"Сохранять режим ПК в Windows, а режимы ТВ применять временно. При автозапуске возвращать проверенные мониторы, если Windows выбрала другую раскладку.");
+            bootPcCheck.CheckedChanged+=(s,e)=>{cfg.PreferPcAtBoot=bootPcCheck.Checked;Store.Save(cfg);};
             Section("Ручная настройка","Только если автоматическое определение не подходит.");
             pcInfo=Theme.Label("ПК: не сохранён",10,false,Theme.Sub);settingsFlow.Controls.Add(pcInfo);
             var pcSave=Theme.Button("Запомнить текущие экраны как ПК",true);pcSave.Width=330;pcSave.Click+=(s,e)=>CaptureProfile(false);settingsFlow.Controls.Add(pcSave);
@@ -610,7 +615,7 @@ namespace GameSwitch {
         static void RepairStartup(bool enabled){
             using(var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")){
                 string name=VersionInfo.IsDev?"GameSwitch-dev":"GameSwitch";
-                if(enabled)key.SetValue(name,"\""+Updates.RunningExe()+"\" --tray");else key.DeleteValue(name,false);
+                if(enabled)key.SetValue(name,"\""+Updates.RunningExe()+"\" --startup");else key.DeleteValue(name,false);
                 if(VersionInfo.IsDev){string old=key.GetValue("GameSwitch") as string;
                     if(old!=null&&old.StartsWith("\""+Application.ExecutablePath+"\"",StringComparison.OrdinalIgnoreCase))key.DeleteValue("GameSwitch",false);}
             }
@@ -761,6 +766,37 @@ namespace GameSwitch {
             try{Launch(open?"steam://open/bigpicture":"steam://close/bigpicture");Store.Log("Steam protocol: "+(open?"open":"close"));return null;}
             catch(Exception ex){return "Steam: "+ex.Message;}
         }
+        // Only a known PC layout may be made persistent; never persist TV or a partial inventory.
+        async Task PrepareBootLayout(bool startupLaunch){
+            if(busy||pc==null)return;
+            busy=true;UpdateButtons();DisplayProfile before=null;bool pending=false;
+            try{
+                var screens=await Task.Run(()=>Discovery.Detect());RefreshBindings(screens);
+                if(!ProfileAvailable(pc,screens)||pc.SharesTarget(tv)){Store.Log("Boot PC: unresolved or overlapping profile; skipped.");return;}
+                before=await Task.Run(()=>Displays.Capture());
+                // Only real Windows autostart may change the display. Manual opening and updates never switch.
+                if(startupLaunch&&cfg.PcTrusted&&pc.Modes.Length>0&&!before.SameDesktop(pc)){
+                    var target=pc;Report("Восстановление мониторов при входе в Windows…");
+                    await Task.Run(()=>Displays.ValidateProfile(target));
+                    before.Save(Store.Pending);pending=true;
+                    await Task.Run(()=>Displays.Apply(target));
+                    var actual=await Task.Run(()=>Displays.Capture());
+                    if(!actual.SameDesktop(target))throw new InvalidOperationException("Windows не восстановила сохранённую раскладку ПК.");
+                    File.Delete(Store.Pending);pending=false;
+                    Report("Мониторы ПК восстановлены при входе в Windows.");
+                }
+                var pcProfile=pc;var tvProfile=tv;
+                var active=await Task.Run(()=>Displays.Capture());
+                if(Displays.CanPersistPc(active,pcProfile,tvProfile)){
+                    await Task.Run(()=>Displays.SaveActivePc(pcProfile,tvProfile));
+                    if(!cfg.PcTrusted)SaveActualProfile(0,active);
+                }
+            }catch(Exception ex){
+                Store.Log("Boot PC: "+ex);
+                if(pending&&before!=null)try{await Task.Run(()=>Displays.Apply(before));File.Delete(Store.Pending);}catch(Exception rollback){Store.Log("Boot PC rollback: "+rollback);ShowWindow();}
+                Report("Приоритет ПК: "+ex.Message,true);
+            }finally{busy=false;UpdateButtons();if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
+        }
         bool ReadyForSwitch(bool emergency){
             if(busy)return false;
             if(pc==null){Report("Сначала настройте экраны.",true);ShowWindow();if(!emergency)QuickSetup();else ShowPage(true);return false;}
@@ -790,6 +826,11 @@ namespace GameSwitch {
                 string primary=custom==null?cfg.CombinedPrimary:custom.Primary;
                 bool primaryChange=mode==3&&!String.IsNullOrEmpty(primary)&&(!same||!PrimaryMatches(before,primary));
                 string displayWarning=null;
+                string bootWarning=null;
+                if(cfg.PreferPcAtBoot&&mode!=0&&Displays.CanPersistPc(before,pc,tv)){
+                    var pcProfile=pc;var tvProfile=tv;
+                    try{await Task.Run(()=>Displays.SaveActivePc(pcProfile,tvProfile));}catch(Exception ex){Store.Log("PC persistence before TV: "+ex);bootWarning="Приоритет ПК: "+ex.Message;}
+                }
                 if(!same||needsPreference||primaryChange){
                     before.Save(Store.Pending);hasPending=true;attempted=true;Report("Переключение дисплеев…");
                     if(!same)await Task.Run(()=>Displays.Apply(target));
@@ -807,9 +848,13 @@ namespace GameSwitch {
                 }
                 if(same&&target.Modes.Length==0)SaveActualProfile(mode,Displays.Capture());
                 if(hasPending){File.Delete(Store.Pending);hasPending=false;}
+                if(cfg.PreferPcAtBoot&&mode==0&&custom==null){
+                    try{var pcProfile=pc;var tvProfile=tv;await Task.Run(()=>Displays.SaveActivePc(pcProfile,tvProfile));if(!cfg.PcTrusted)SaveActualProfile(0,Displays.Capture());}
+                    catch(Exception ex){Store.Log("PC persistence: "+ex);bootWarning="Приоритет ПК: "+ex.Message;}
+                }
                 // Display commit precedes audio: an unavailable sound device never changes displays again.
                 Report("Переключение звука…");
-                var warnings=new List<string>();if(displayWarning!=null)warnings.Add(displayWarning);
+                var warnings=new List<string>();if(displayWarning!=null)warnings.Add(displayWarning);if(bootWarning!=null)warnings.Add(bootWarning);
                 try{
                     string id=custom==null?OutputFor(mode):custom.Output;
                     if(String.IsNullOrEmpty(id)){

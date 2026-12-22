@@ -255,7 +255,7 @@ namespace GameSwitch {
             pc=np;tv=nt;combined=nc;
             for(int i=0;i<8;i++){fields[i].Value=cfg.Keys[i];fields[i].Text=KeyField.Format(cfg.Keys[i]);}
             headphones.SelectedIndex=-1;tvAudio.SelectedIndex=-1;foreach(var combo in microphones)combo.SelectedIndex=-1;
-            LoadAudio(false);padEnabled.Checked=cfg.PadEnabled;padHold.Value=cfg.PadHoldMs;delay.Value=cfg.Delay;steam.Checked=cfg.Steam;trayCheck.Checked=cfg.Tray;startup.Checked=cfg.Startup;updateCheck.Checked=cfg.AutoUpdate;closeChoice.SelectedIndex=cfg.CloseAction;startupDelayChoice.Value=cfg.StartupDelay;extraModesCheck.Checked=cfg.ExtraModes;holidayCheck.Checked=cfg.HolidayEffects;SyncDev4Settings();UpdatePadButtons();UpdateProfileLabels();LayoutModes();
+            LoadAudio(false);padEnabled.Checked=cfg.PadEnabled;padHold.Value=cfg.PadHoldMs;delay.Value=cfg.Delay;steam.Checked=cfg.Steam;trayCheck.Checked=cfg.Tray;startup.Checked=cfg.Startup;updateCheck.Checked=cfg.AutoUpdate;closeChoice.SelectedIndex=cfg.CloseAction;startupDelayChoice.Value=cfg.StartupDelay;bootPcCheck.Checked=cfg.PreferPcAtBoot;extraModesCheck.Checked=cfg.ExtraModes;holidayCheck.Checked=cfg.HolidayEffects;SyncDev4Settings();UpdatePadButtons();UpdateProfileLabels();LayoutModes();
             emergencyHint.Text="Аварийный возврат: "+KeyField.Format(cfg.Keys[5])+"  ·  v"+VersionInfo.Display;
             RefreshState();Report("Настройки импортированы. Пропущено несовместимых профилей: "+skipped);
         }
