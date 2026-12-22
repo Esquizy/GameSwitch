@@ -7,6 +7,16 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 namespace GameSwitch {
+    internal sealed class MenuInputGate {
+        bool ready;int pending;
+        public void Reset(){ready=false;pending=0;}
+        public int Update(bool neutral,int edge){
+            if(!ready){if(neutral)ready=true;return 0;}
+            if(pending!=0){if(!neutral)return 0;int result=pending;pending=0;return result;}
+            if(edge==3||edge==4){pending=edge;return 0;}
+            return edge;
+        }
+    }
     public sealed class PadBinding {
         public string Device {get;set;}
         public string Mask {get;set;}
@@ -177,8 +187,10 @@ namespace GameSwitch {
             return b.Label??DescribeBinding(b.Device,b.Buttons);
         }
         public string LiveButtons {get{return String.Join(" · ",states.Values.Where(x=>x.Mask!=0).Select(x=>DescribeBinding(x.Device,x.Mask,x.Name)).Distinct().ToArray());}}
-        public void ResetMenu(){foreach(var s in states.Values)s.PreviousNav=s.Nav;}
-        public int MenuAction(){int action=0;foreach(var s in states.Values){if(s.PreviousNav==0&&s.Nav!=0)action=s.Nav;s.PreviousNav=s.Nav;}return action;}
+        readonly MenuInputGate menuGate=new MenuInputGate();
+        public bool MenuNeutral {get{return states.Values.All(s=>s.Mask==0&&s.Nav==0);}}
+        public void ResetMenu(){menuGate.Reset();foreach(var s in states.Values)s.PreviousNav=s.Nav;}
+        public int MenuAction(){int action=0;foreach(var s in states.Values){if(s.PreviousNav==0&&s.Nav!=0)action=s.Nav;s.PreviousNav=s.Nav;}return menuGate.Update(MenuNeutral,action);}
         public void Reset(){foreach(var s in states.Values){s.Armed=s.Mask==0;s.Fired=false;}}
         public PadBinding Learn(int holdMs){
             var now=DateTime.UtcNow;

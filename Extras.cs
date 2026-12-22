@@ -16,7 +16,7 @@ namespace GameSwitch {
             Text="GameSwitch · Быстрое меню";BackColor=Theme.Bg;ForeColor=Theme.Ink;Font=Theme.Font(12);FormBorderStyle=FormBorderStyle.None;TopMost=true;ShowInTaskbar=false;KeyPreview=true;
             var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(23),FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
             flow.Controls.Add(Theme.Label(heading,22,true));flow.Controls.Add(Theme.Label("↑ ↓  Выбор   ·   A / ×  ОК   ·   B / ○  Назад",10,false,Theme.Sub));
-            for(int i=0;i<labels.Length;i++){int j=i;var b=Theme.Button(labels[i]);b.Width=365;b.Height=36;b.Click+=(s,e)=>{Close();action(j);};buttons.Add(b);flow.Controls.Add(b);}
+            for(int i=0;i<labels.Length;i++){int j=i;var b=Theme.Button(labels[i]);b.Width=365;b.Height=36;b.Click+=(s,e)=>{action(j);Close();};buttons.Add(b);flow.Controls.Add(b);}
             Controls.Add(flow);ClientSize=new Size(420,Math.Min(620,100+labels.Length*43));StartPosition=FormStartPosition.Manual;var area=Screen.PrimaryScreen.WorkingArea;Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
             Deactivate+=(s,e)=>{if(!IsDisposed)Close();};Shown+=(s,e)=>Highlight();KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){Close();e.Handled=true;}else if(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down){Navigate(e.KeyCode==Keys.Up?1:2);e.Handled=true;}else if(e.KeyCode==Keys.Enter){Navigate(3);e.Handled=true;}};
         }
@@ -34,7 +34,7 @@ namespace GameSwitch {
     }
     internal sealed partial class MainForm {
         Label emergencyHint;DarkCombo closeChoice;
-        Panel sideNav,sideViewport;ScrollTrack sideScroll;bool arrangingNav;ToolTip settingsTips;QuickMenu quickMenu;
+        Panel sideNav,sideViewport;ScrollTrack sideScroll;bool arrangingNav;ToolTip settingsTips;QuickMenu quickMenu;bool menuTransition;
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
         Button maximizeButton;
@@ -217,15 +217,80 @@ namespace GameSwitch {
             }
             home.Visible=false;settings.Visible=false;UpdateUpdateUi();changesPage.Visible=true;changesPage.BringToFront();homeNav.BackColor=settingsNav.BackColor=Theme.Panel;homeNav.ForeColor=settingsNav.ForeColor=Theme.Ink;if(changesNav!=null){changesNav.BackColor=Theme.Accent;changesNav.ForeColor=Theme.Bg;}
         }
-        void Emergency(){if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();if(busy)emergencyQueued=true;else BeginInvoke(new Action(()=>RunMode(0,true)));}
-        void ShowQuickMenu(){
-            if(busy)return;if(quickMenu!=null&&!quickMenu.IsDisposed){quickMenu.Close();return;}
-            int active=ActiveMode();var names=new List<string>();var actions=new List<Action>();
-            for(int i=0;i<(cfg.ExtraModes?4:3);i++){int mode=i;names.Add((active==i?"✓  ":"")+cards[i].Title);actions.Add(()=>RunMode(mode,false));}
-            if(cfg.ExtraModes)foreach(var item in cfg.CustomProfiles){var p=item;names.Add(p.Name);actions.Add(()=>RunMode(3,false,p));}
-            names.Add("Переключить звук");actions.Add(ToggleAudio);names.Add("Аварийный возврат");actions.Add(Emergency);
-            quickMenu=new QuickMenu(names.ToArray(),i=>actions[i]());
-            if(controllers!=null)controllers.ResetMenu();quickMenu.FormClosed+=(s,e)=>{quickMenu=null;if(controllers!=null)controllers.Reset();};quickMenu.Show();quickMenu.Activate();
+        void Emergency(){
+            if(menuTransition||(quickMenu!=null&&!quickMenu.IsDisposed)){emergencyQueued=true;if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();return;}
+            if(busy)emergencyQueued=true;else BeginInvoke(new Action(()=>RunMode(0,true)));
+        }
+        internal static bool BigPictureTitle(string title){return !String.IsNullOrEmpty(title)&&title.IndexOf("Big Picture",StringComparison.OrdinalIgnoreCase)>=0;}
+        IntPtr FindBigPicture(){
+            IntPtr found=IntPtr.Zero;
+            EnumWindows((h,l)=>{if((IsWindowVisible(h)||IsIconic(h))&&SteamWindow(h)&&BigPictureTitle(WindowTitle(h))){found=h;return false;}return true;},IntPtr.Zero);
+            return found;
+        }
+        // Foreground alone does not stop Steam polling a physical controller.
+        // Leave Big Picture without terminating Steam; restore it only after release.
+        async Task<int> PauseBigPictureForMenu(){
+            if(FindBigPicture()==IntPtr.Zero)return 0;
+            Report("Открытие быстрого меню: выход из Big Picture…");
+            var error=TrySteam(false);if(error!=null){Report(error,true);return -1;}
+            for(int i=0;i<30;i++){
+                await Task.Delay(100);
+                if(FindBigPicture()==IntPtr.Zero){await Task.Delay(250);if(FindBigPicture()==IntPtr.Zero){Store.Log("Quick menu: Big Picture paused.");return 1;}}
+            }
+            Report("Big Picture не закрылся. Быстрое меню отменено, чтобы избежать двойного ввода.",true);return -1;
+        }
+        void ResumeMenuSteam(){
+            var error=TrySteam(true);if(error!=null)Report(error,true);else{session=true;if(VersionInfo.IsDev)Store.Log("Quick menu: Big Picture resumed.");}
+        }
+        async Task<bool> WaitMenuRelease(){
+            // Require a stable neutral state, including the opening chord and D-pad.
+            int neutral=0;
+            for(int i=0;i<60;i++){
+                await Task.Delay(50);
+                if(controllers==null||controllers.MenuNeutral){if(++neutral>=3)return true;}else neutral=0;
+                if(emergencyQueued)return false;
+            }
+            return false;
+        }
+        async Task OpenManagedMenu(string[] names,Action<int,bool> selected,string heading="Быстрое меню",bool alreadyPaused=false){
+            if(busy||menuTransition||IsDisposed)return;
+            menuTransition=true;bool paused=alreadyPaused;
+            try{
+                if(!paused){int result=await PauseBigPictureForMenu();if(result<0){menuTransition=false;if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}return;}paused=result==1;}
+                if(emergencyQueued){menuTransition=false;emergencyQueued=false;RunMode(0,true);return;}
+                if(IsDisposed){menuTransition=false;return;}
+                int choice=-1;
+                var popup=new QuickMenu(names,i=>choice=i,heading);quickMenu=popup;
+                if(controllers!=null)controllers.ResetMenu();
+                popup.FormClosed+=async (sender,args)=>{
+                    quickMenu=null;menuTransition=true;if(controllers!=null)controllers.Reset();
+                    bool released=false;
+                    try{released=await WaitMenuRelease();}catch(Exception ex){Store.Log("Quick menu release: "+ex);}
+                    menuTransition=false;
+                    if(IsDisposed)return;
+                    if(emergencyQueued){emergencyQueued=false;RunMode(0,true);return;}
+                    if(!released){Report("Отпустите кнопки геймпада. Действие отменено.",true);return;}
+                    if(controllers!=null)controllers.Reset();
+                    if(choice<0){if(paused)ResumeMenuSteam();return;}
+                    try{selected(choice,paused);}catch(Exception ex){Store.Log("Quick menu action: "+ex);Report(ex.Message,true);}
+                };
+                menuTransition=false;popup.Show();
+                if(!popup.IsDisposed){popup.Activate();SetForegroundWindow(popup.Handle);}
+            }catch(Exception ex){menuTransition=false;Store.Log("Quick menu: "+ex);Report("Не удалось открыть быстрое меню: "+ex.Message,true);if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}else if(paused)ResumeMenuSteam();}
+        }
+        async void ShowQuickMenu(){
+            if(busy||menuTransition)return;if(quickMenu!=null&&!quickMenu.IsDisposed){quickMenu.Close();return;}
+            int active=ActiveMode();var names=new List<string>();var actions=new List<Action>();var modes=new List<int>();
+            for(int i=0;i<(cfg.ExtraModes?4:3);i++){int mode=i;names.Add((active==i?"✓  ":"")+cards[i].Title);actions.Add(()=>RunMode(mode,false));modes.Add(mode);}
+            if(cfg.ExtraModes)foreach(var item in cfg.CustomProfiles){var p=item;names.Add(p.Name);actions.Add(()=>RunMode(3,false,p));modes.Add(3);}
+            names.Add("Переключить звук");actions.Add(ToggleAudio);modes.Add(-1);
+            names.Add("Аварийный возврат");actions.Add(Emergency);modes.Add(0);
+            await OpenManagedMenu(names.ToArray(),(i,paused)=>{
+                if(modes[i]==-1){ToggleAudioWithMenuPause(paused);return;}
+                // Force the existing TV launch path to reopen Big Picture, including TV-to-TV switches.
+                if(paused&&(modes[i]==1||modes[i]==2)){session=false;RunMode(modes[i],false,null,true);return;}
+                actions[i]();
+            });
         }
         int ActiveMode(){try{var p=Displays.Capture();return p.SameTargets(combined)?3:p.SameTargets(tv)?cfg.LastTvMode:0;}catch{return 0;}}
         string OutputFor(int mode){return cfg.Outputs[mode]??(mode==2?cfg.TvAudio:cfg.Headphones);}

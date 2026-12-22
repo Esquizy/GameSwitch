@@ -147,6 +147,12 @@ namespace GameSwitch {
                 Assert(Updates.TryReleaseVersion("v0.2.2-dev.1",true,out channelVersion)==VersionInfo.IsDev,"DEV update channel");
                 Assert(Updates.TryReleaseVersion("v0.2.2",false,out channelVersion)==!VersionInfo.IsDev,"stable update channel");
                 Assert(!Updates.TryReleaseVersion("v0.2.2-dev.1",false,out channelVersion)&&!Updates.TryReleaseVersion("garbage",true,out channelVersion),"wrong tag rejected");
+                var gate=new MenuInputGate();gate.Reset();
+                Assert(gate.Update(false,3)==0&&gate.Update(false,0)==0&&gate.Update(true,0)==0,"menu ignores opening chord until release");
+                Assert(gate.Update(false,1)==1&&gate.Update(false,0)==0&&gate.Update(true,0)==0,"menu navigation on edge");
+                Assert(gate.Update(false,3)==0&&gate.Update(false,2)==0&&gate.Update(true,0)==3&&gate.Update(true,0)==0,"confirm once on full release");
+                Assert(gate.Update(false,4)==0&&gate.Update(true,0)==4,"cancel on release");
+                Assert(MainForm.BigPictureTitle("Steam Big Picture Mode")&&MainForm.BigPictureTitle("Big Picture")&&!MainForm.BigPictureTitle("Steam"),"Big Picture title identification");
                 TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 TestTrayLaunch(false);TestTrayLaunch(true);
