@@ -25,6 +25,7 @@ namespace GameSwitch {
         public ReleaseData() {}
         public string tag_name { get; set; }
         public bool draft { get; set; }
+        public bool prerelease { get; set; }
         public ReleaseAsset[] assets { get; set; }
     }
     internal sealed class ReleaseInfo {
@@ -74,7 +75,7 @@ namespace GameSwitch {
             var releases=serializer.Deserialize<ReleaseData[]>(Encoding.UTF8.GetString(Get(new Uri(api),2*1024*1024,true)));
             var valid=new List<ReleaseInfo>();
             foreach(var release in releases??new ReleaseData[0]){
-                if(release==null||release.draft||String.IsNullOrEmpty(release.tag_name)||!TagPattern.IsMatch(release.tag_name))continue;
+                if(release==null||release.draft||release.prerelease||String.IsNullOrEmpty(release.tag_name)||!TagPattern.IsMatch(release.tag_name))continue;
                 Version version;if(!Version.TryParse(release.tag_name.Substring(1),out version)||version<=current)continue;
                 var asset=(release.assets??new ReleaseAsset[0]).FirstOrDefault(a=>a!=null&&a.name=="GameSwitch.exe"&&a.state=="uploaded");
                 if(asset==null||asset.size<=0||asset.size>MaxExe||String.IsNullOrEmpty(asset.digest)||!asset.digest.StartsWith("sha256:",StringComparison.OrdinalIgnoreCase))continue;

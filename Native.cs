@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -11,6 +11,7 @@ namespace GameSwitch {
     internal sealed class DisplayProfile {
         public const int PathSize = 72, ModeSize = 64;
         public byte[] Paths, Modes;
+        public Dictionary<string,DisplayIdentity> Identities;
         public int Count { get { return Paths.Length / PathSize; } }
         public string[] Targets {
             get {
@@ -23,16 +24,43 @@ namespace GameSwitch {
         public bool SameTargets(DisplayProfile other) {
             return other != null && Targets.SequenceEqual(other.Targets);
         }
+        // Compare semantic source geometry and refresh instead of raw CCD mode indices.
+        public bool SameDesktop(DisplayProfile other) {
+            if(!SameTargets(other)||Modes.Length==0||other.Modes.Length==0)return false;
+            foreach(string id in Targets){
+                int a=FindTarget(id),b=other.FindTarget(id);
+                int ma=BitConverter.ToInt32(Paths,a+12),mb=BitConverter.ToInt32(other.Paths,b+12);
+                if(ma<0||mb<0||ma>=Modes.Length/ModeSize||mb>=other.Modes.Length/ModeSize)return false;
+                ma*=ModeSize;mb*=ModeSize;
+                if(BitConverter.ToInt32(Modes,ma)!=1||BitConverter.ToInt32(other.Modes,mb)!=1)return false;
+                for(int off=16;off<=32;off+=4)if(BitConverter.ToInt32(Modes,ma+off)!=BitConverter.ToInt32(other.Modes,mb+off))return false;
+                uint an=BitConverter.ToUInt32(Paths,a+48),ad=BitConverter.ToUInt32(Paths,a+52),bn=BitConverter.ToUInt32(other.Paths,b+48),bd=BitConverter.ToUInt32(other.Paths,b+52);
+                if(ad==0||bd==0||Math.Abs((double)an/ad-(double)bn/bd)>0.1)return false;
+                if(BitConverter.ToInt32(Paths,a+40)!=BitConverter.ToInt32(other.Paths,b+40))return false;
+            }
+            return true;
+        }
+        int FindTarget(string id){for(int i=0;i<Count;i++)if(BitConverter.ToString(Paths,i*PathSize+20,12)==id)return i*PathSize;throw new InvalidOperationException("Экран не найден.");}
         public bool SharesTarget(DisplayProfile other) {
             return other != null && Targets.Intersect(other.Targets).Any();
         }
         public void Save(string path) {
+            // Bind metadata to the exact binary snapshot; older releases can still read it.
+            if(Identities==null)try{Discovery.Remember(this,Discovery.Detect());}catch{}
+
             Store.Atomic(path, stream => {
                 using (var w = new BinaryWriter(stream, System.Text.Encoding.UTF8, true)) {
                     w.Write(0x47535731); w.Write(Paths.Length); w.Write(Paths);
                     w.Write(Modes.Length); w.Write(Modes);
                 }
             });
+            if(Identities!=null&&Identities.Count>0){
+                string metadata=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new ScreenMetadata{Hash=Fingerprint(),Identities=Identities});
+                Store.Atomic(path+".identity.json",f=>{var b=System.Text.Encoding.UTF8.GetBytes(metadata);f.Write(b,0,b.Length);});
+            }
+        }
+        string Fingerprint(){
+            using(var sha=System.Security.Cryptography.SHA256.Create())return Convert.ToBase64String(sha.ComputeHash(Paths.Concat(Modes).ToArray()));
         }
         public static DisplayProfile Load(string path) {
             if (!File.Exists(path)) return null;
@@ -42,11 +70,16 @@ namespace GameSwitch {
                 if (p < PathSize || p > PathSize * 128 || p % PathSize != 0) throw new InvalidDataException("Пути дисплеев повреждены.");
                 byte[] paths = r.ReadBytes(p);
                 int m = r.ReadInt32();
-                if (m < ModeSize || m > ModeSize * 512 || m % ModeSize != 0) throw new InvalidDataException("Режимы дисплеев повреждены.");
+                if (m < 0 || m > ModeSize * 512 || m % ModeSize != 0) throw new InvalidDataException("Режимы дисплеев повреждены.");
                 byte[] modes = r.ReadBytes(m);
                 if (paths.Length != p || modes.Length != m || r.BaseStream.Position != r.BaseStream.Length)
                     throw new InvalidDataException("Профиль неполный.");
-                return new DisplayProfile { Paths = paths, Modes = modes };
+                var result=new DisplayProfile { Paths = paths, Modes = modes };
+                try{if(File.Exists(path+".identity.json")){
+                    var meta=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<ScreenMetadata>(File.ReadAllText(path+".identity.json"));
+                    if(meta!=null&&meta.Hash==result.Fingerprint())result.Identities=meta.Identities;
+                }}catch(Exception ex){Store.Log("Screen identity: "+ex.Message);}
+                return result;
             }
         }
     }
@@ -56,38 +89,54 @@ namespace GameSwitch {
         [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
         [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint numPaths, IntPtr paths, ref uint numModes, IntPtr modes, IntPtr topology);
         [DllImport("user32.dll")] static extern int SetDisplayConfig(uint numPaths, IntPtr paths, uint numModes, IntPtr modes, uint flags);
-        public static DisplayProfile Capture() {
+        public static DisplayProfile Capture() { return Query(ONLY_ACTIVE); }
+        public static DisplayProfile QueryAll() { return Query(1); }
+        static DisplayProfile Query(uint flags) {
             for (int attempt = 0; attempt < 5; attempt++) {
-                uint p, m; int rc = GetDisplayConfigBufferSizes(ONLY_ACTIVE, out p, out m);
+                uint p, m; int rc = GetDisplayConfigBufferSizes(flags, out p, out m);
                 if (rc != 0) throw new Win32Exception(rc);
-                if (p == 0 || p > 128 || m == 0 || m > 512) throw new InvalidOperationException("Не удалось получить активные дисплеи.");
+                if (p == 0 || p > (flags==1 ? 4096 : 128) || (flags!=1 && m == 0) || m > 4096) throw new InvalidOperationException("Не удалось получить активные дисплеи.");
                 IntPtr bp = IntPtr.Zero, bm = IntPtr.Zero;
                 try {
                     bp = Marshal.AllocHGlobal(checked((int)p * DisplayProfile.PathSize));
-                    bm = Marshal.AllocHGlobal(checked((int)m * DisplayProfile.ModeSize));
-                    rc = QueryDisplayConfig(ONLY_ACTIVE, ref p, bp, ref m, bm, IntPtr.Zero);
+                    bm = Marshal.AllocHGlobal(Math.Max(1,checked((int)m * DisplayProfile.ModeSize)));
+                    rc = QueryDisplayConfig(flags, ref p, bp, ref m, bm, IntPtr.Zero);
                     if (rc == 122) continue;
                     if (rc != 0) throw new Win32Exception(rc);
-                    if (p == 0 || m == 0) throw new InvalidOperationException("Нет активных дисплеев.");
+                    if (p == 0 || (flags!=1 && m == 0)) throw new InvalidOperationException("Нет активных дисплеев.");
                     var paths = new byte[checked((int)p * DisplayProfile.PathSize)];
                     var modes = new byte[checked((int)m * DisplayProfile.ModeSize)];
-                    Marshal.Copy(bp, paths, 0, paths.Length); Marshal.Copy(bm, modes, 0, modes.Length);
+                    Marshal.Copy(bp, paths, 0, paths.Length); if(modes.Length>0)Marshal.Copy(bm, modes, 0, modes.Length);
                     return new DisplayProfile { Paths = paths, Modes = modes };
                 } finally { if (bp != IntPtr.Zero) Marshal.FreeHGlobal(bp); if (bm != IntPtr.Zero) Marshal.FreeHGlobal(bm); }
             }
             throw new InvalidOperationException("Конфигурация меняется. Повторите через несколько секунд.");
         }
+        public static void ValidateProfile(DisplayProfile profile){
+            IntPtr p=IntPtr.Zero,m=IntPtr.Zero;
+            try{
+                p=Marshal.AllocHGlobal(profile.Paths.Length);Marshal.Copy(profile.Paths,0,p,profile.Paths.Length);
+                if(profile.Modes.Length>0){m=Marshal.AllocHGlobal(profile.Modes.Length);Marshal.Copy(profile.Modes,0,m,profile.Modes.Length);}
+                uint np=(uint)profile.Count,nm=(uint)(profile.Modes.Length/DisplayProfile.ModeSize);
+                int rc=SetDisplayConfig(np,p,nm,m,(nm==0?0x10u:SUPPLIED)|VALIDATE);
+                if(rc!=0&&nm==0)rc=SetDisplayConfig(np,p,nm,m,SUPPLIED|0x400|VALIDATE);
+                if(rc!=0)throw new Win32Exception(rc,"Windows не подтвердила новый путь дисплея (код "+rc+").");
+            }finally{if(p!=IntPtr.Zero)Marshal.FreeHGlobal(p);if(m!=IntPtr.Zero)Marshal.FreeHGlobal(m);}
+        }
         public static void Apply(DisplayProfile profile) {
             if (profile == null) throw new InvalidOperationException("Сначала сохраните профиль.");
             IntPtr p = IntPtr.Zero, m = IntPtr.Zero;
             try {
-                p = Marshal.AllocHGlobal(profile.Paths.Length); m = Marshal.AllocHGlobal(profile.Modes.Length);
+                p = Marshal.AllocHGlobal(profile.Paths.Length); if(profile.Modes.Length>0)m = Marshal.AllocHGlobal(profile.Modes.Length);
                 Marshal.Copy(profile.Paths, 0, p, profile.Paths.Length);
-                Marshal.Copy(profile.Modes, 0, m, profile.Modes.Length);
+                if(profile.Modes.Length>0)Marshal.Copy(profile.Modes, 0, m, profile.Modes.Length);
                 uint np = (uint)profile.Count, nm = (uint)(profile.Modes.Length / DisplayProfile.ModeSize);
-                int rc = SetDisplayConfig(np, p, nm, m, SUPPLIED | VALIDATE);
+                uint chosen=SUPPLIED;
+                if(nm==0)chosen=0x10;
+                int rc = SetDisplayConfig(np, p, nm, m, chosen | VALIDATE);
+                if(rc!=0&&nm==0){chosen=SUPPLIED|0x400;rc=SetDisplayConfig(np,p,nm,m,chosen|VALIDATE);}
                 if (rc != 0) throw new Win32Exception(rc, "Windows не приняла сохранённую конфигурацию. Проверьте подключения и пересохраните профиль (код " + rc + ").");
-                rc = SetDisplayConfig(np, p, nm, m, SUPPLIED | APPLY);
+                rc = SetDisplayConfig(np, p, nm, m, chosen | APPLY);
                 if (rc != 0) throw new Win32Exception(rc, "Не удалось переключить дисплеи (код " + rc + ").");
                 for (int i = 0; i < 10; i++) {
                     Thread.Sleep(350);
@@ -103,8 +152,11 @@ namespace GameSwitch {
     }
 
     internal sealed class AudioDevice {
-        public string Id, Name;
+        public string Id, Name, Container;
         public uint State;
+        public int FormFactor=-1;
+        public bool IsHdmi { get { return FormFactor==9 || Name.IndexOf("HDMI",StringComparison.OrdinalIgnoreCase)>=0 || Name.IndexOf("Display Audio",StringComparison.OrdinalIgnoreCase)>=0 || Name.IndexOf("NVIDIA High Definition Audio",StringComparison.OrdinalIgnoreCase)>=0; } }
+        public bool IsHeadphones { get { return FormFactor==3||FormFactor==5||Name.IndexOf("headphone",StringComparison.OrdinalIgnoreCase)>=0||Name.IndexOf("headset",StringComparison.OrdinalIgnoreCase)>=0||Name.IndexOf("наушник",StringComparison.OrdinalIgnoreCase)>=0||Name.IndexOf("гарнитур",StringComparison.OrdinalIgnoreCase)>=0; } }
         public override string ToString() { return Name + (State == 1 ? "" : "  (отключено)"); }
     }
 
@@ -162,20 +214,24 @@ namespace GameSwitch {
         static IMMDeviceEnumerator Enumerator() { return (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(EnumeratorClass)); }
         static AudioDevice Read(IMMDevice device) {
             string id; uint state; Check(device.GetId(out id)); Check(device.GetState(out state));
-            string name = id; IPropertyStore props = null;
+            string name = id, container=null; int form=-1; IPropertyStore props = null;
             try {
                 Check(device.OpenPropertyStore(0, out props));
                 var key = new PropertyKey { Format = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 14 };
                 PropVariant pv; Check(props.GetValue(ref key, out pv));
                 try { if (pv.Type == 31 && pv.Value != IntPtr.Zero) name = Marshal.PtrToStringUni(pv.Value); }
                 finally { PropVariantClear(ref pv); }
+                var fkey=new PropertyKey{Format=new Guid("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"),Id=0};
+                if(props.GetValue(ref fkey,out pv)==0){try{if(pv.Type==19)form=(int)pv.Value.ToInt64();}finally{PropVariantClear(ref pv);}}
+                var ckey=new PropertyKey{Format=new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"),Id=2};
+                if(props.GetValue(ref ckey,out pv)==0){try{if(pv.Type==72&&pv.Value!=IntPtr.Zero)container=((Guid)Marshal.PtrToStructure(pv.Value,typeof(Guid))).ToString();}finally{PropVariantClear(ref pv);}}
             } catch { } finally { Release(props); }
-            return new AudioDevice { Id = id, Name = name, State = state };
+            return new AudioDevice { Id = id, Name = name, State = state, FormFactor=form, Container=container };
         }
-        public static List<AudioDevice> List() {
+        public static List<AudioDevice> List(int flow=0) {
             var result = new List<AudioDevice>(); IMMDeviceEnumerator e = null; IMMDeviceCollection c = null;
             try {
-                e = Enumerator(); Check(e.EnumAudioEndpoints(0, 0xF, out c));
+                e = Enumerator(); Check(e.EnumAudioEndpoints(flow, 0xF, out c));
                 uint count; Check(c.GetCount(out count));
                 for (uint i = 0; i < count; i++) {
                     IMMDevice d = null;
@@ -184,12 +240,14 @@ namespace GameSwitch {
             } finally { Release(c); Release(e); }
             return result.OrderByDescending(x => x.State == 1).ThenBy(x => x.Name).ToList();
         }
-        public static AudioDevice Default() {
+        public static AudioDevice Default(int flow=0,int role=1) {
             IMMDeviceEnumerator e = null; IMMDevice d = null;
-            try { e = Enumerator(); Check(e.GetDefaultAudioEndpoint(0, 1, out d)); return Read(d); }
+            try { e = Enumerator(); Check(e.GetDefaultAudioEndpoint(flow, role, out d)); return Read(d); }
             finally { Release(d); Release(e); }
         }
-        public static void Set(string id) {
+        public static void Set(string id) { SetEndpoint(id,0); }
+        public static void SetInput(string id) { SetEndpoint(id,1); }
+        static void SetEndpoint(string id,int flow) {
             if (String.IsNullOrWhiteSpace(id)) throw new InvalidOperationException("Выберите устройство звука в настройках.");
             Exception last = null;
             for (int tries = 0; tries < 12; ++tries) {
@@ -201,7 +259,8 @@ namespace GameSwitch {
                     policy = (IPolicyConfig)Activator.CreateInstance(Type.GetTypeFromCLSID(PolicyClass));
                     // Console and multimedia; communication stays untouched to preserve voice chat routing.
                     Check(policy.SetDefaultEndpoint(id, 0)); Check(policy.SetDefaultEndpoint(id, 1));
-                    if (Default().Id == id) return;
+                    if(flow==1)Check(policy.SetDefaultEndpoint(id, 2));
+                    if (Default(flow).Id == id && (flow==0||Default(flow,2).Id==id)) return;
                     last = new InvalidOperationException("Windows не подтвердила смену звука.");
                 } catch (Exception ex) { last = ex; }
                 finally { Release(policy); Release(d); Release(e); }
@@ -211,3 +270,4 @@ namespace GameSwitch {
         }
     }
 }
+
