@@ -147,12 +147,32 @@ namespace GameSwitch {
                 Assert(Updates.TryReleaseVersion("v0.2.2-dev.1",true,out channelVersion)==VersionInfo.IsDev,"DEV update channel");
                 Assert(Updates.TryReleaseVersion("v0.2.2",false,out channelVersion)==!VersionInfo.IsDev,"stable update channel");
                 Assert(!Updates.TryReleaseVersion("v0.2.2-dev.1",false,out channelVersion)&&!Updates.TryReleaseVersion("garbage",true,out channelVersion),"wrong tag rejected");
-                var gate=new MenuInputGate();gate.Reset();
-                Assert(gate.Update(false,3)==0&&gate.Update(false,0)==0&&gate.Update(true,0)==0,"menu ignores opening chord until release");
-                Assert(gate.Update(false,1)==1&&gate.Update(false,0)==0&&gate.Update(true,0)==0,"menu navigation on edge");
-                Assert(gate.Update(false,3)==0&&gate.Update(false,2)==0&&gate.Update(true,0)==3&&gate.Update(true,0)==0,"confirm once on full release");
-                Assert(gate.Update(false,4)==0&&gate.Update(true,0)==4,"cancel on release");
-                Assert(MainForm.BigPictureTitle("Steam Big Picture Mode")&&MainForm.BigPictureTitle("Big Picture")&&!MainForm.BigPictureTitle("Steam"),"Big Picture title identification");
+                var gate=new MenuInputGate();gate.Reset(0x330,0);
+                Assert(gate.Update(0x330,0)==0&&gate.Update(0x1330,3)==0&&gate.Update(0,0)==0,"opening chord does not select");
+                Assert(gate.Update(1,1)==1&&gate.Update(1,1)==0&&gate.Update(0,0)==0,"menu navigation on edge");
+                Assert(gate.Update(0x1100,3)==0&&gate.Update(0x100,0)==3&&gate.Update(0x100,0)==0,"confirm on A release despite held shoulder");
+                Assert(gate.Update(0x2000,4)==0&&gate.Update(0,0)==4,"cancel on B release");
+                var otherGate=new MenuInputGate();otherGate.Reset(0x1000,3);gate.Reset(0,0);
+                Assert(otherGate.Update(0x1000,3)==0&&gate.Update(2,2)==2,"held secondary controller does not block navigation");
+                Assert(ControllerInput.MenuDevice("XINPUT")&&ControllerInput.MenuDevice("HID:054C:0CE6")&&!ControllerInput.MenuDevice("HID:1234:5678"),"ignore unrelated HID in menu release");
+                Assert(MainForm.SteamModeCommand(0,true,false,true,true,false,false)==-1,"emergency return closes running Big Picture even if disabled");
+                Assert(MainForm.SteamModeCommand(0,false,true,true,true,false,false)==-1&&MainForm.SteamModeCommand(0,false,false,true,false,false,true)==-1,"PC return closes tracked or detected Big Picture");
+                Assert(MainForm.SteamModeCommand(0,true,true,false,true,true,true)==0,"never starts Steam on PC return");
+                Assert(MainForm.SteamModeCommand(1,false,true,true,false,false,false)==1&&MainForm.SteamModeCommand(2,false,true,true,true,true,true)==0,"TV starts only when needed");
+                Assert(MainForm.IsBigPictureTitle("Steam Big Picture Mode")&&!MainForm.IsBigPictureTitle("Steam"),"desktop window is not Big Picture");
+                int selected=-1;
+                using(var popup=new QuickMenu(new[]{"PC","TV"},i=>selected=i)){
+                    popup.Navigate(2);popup.Navigate(3);
+                    Assert(selected==1,"quick menu selects without window focus or native button activation");
+                }
+                var work=new System.Drawing.Rectangle(0,0,2560,1440);
+                var desktop=MainForm.SteamNormalBounds(work,new System.Drawing.Size(3840,2160));
+                Assert(work.Contains(desktop)&&desktop.Width<=2048&&desktop.Height<=1152&&desktop.Top>0&&desktop.Bottom<work.Bottom,"Steam fullscreen placement clamped with taskbar clearance");
+                var otherWork=new System.Drawing.Rectangle(-1920,40,1920,1040);
+                var small=MainForm.SteamNormalBounds(otherWork,new System.Drawing.Size(1000,700));
+                Assert(otherWork.Contains(small)&&small.Size==new System.Drawing.Size(1000,700),"Steam retains moderate window size on nonzero work area");
+                var fallback=MainForm.SteamNormalBounds(work,System.Drawing.Size.Empty);
+                Assert(work.Contains(fallback)&&fallback.Width==1920&&fallback.Height==1080,"Steam normal bounds without prior snapshot");
                 TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 TestTrayLaunch(false);TestTrayLaunch(true);
