@@ -72,7 +72,7 @@ namespace GameSwitch {
         }
         Panel AddTitleBar(){
             var bar=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0),BackColor=Theme.Panel};
-            var label=Theme.Label("GameSwitch   ·   DEV",10,true,Theme.Sub);label.Location=new Point(14,9);bar.Controls.Add(label);
+            var label=Theme.Label(VersionInfo.IsDev?"GameSwitch   ·   DEV":"GameSwitch",10,true,Theme.Sub);label.Location=new Point(14,9);bar.Controls.Add(label);
             Action maximize=()=>{WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;};
             Action<Control> drag=c=>{c.MouseDown+=(o,e)=>{if(e.Button==MouseButtons.Left){if(e.Clicks>1){maximize();return;}var pt=c.PointToScreen(e.Location);ReleaseCapture();SendMessage(Handle,0xA1,new IntPtr(2),new IntPtr((pt.Y<<16)|(pt.X&65535)));}};};
             drag(bar);drag(label);
@@ -260,7 +260,7 @@ namespace GameSwitch {
             var ex=Theme.Button("Экспорт настроек");ex.Width=235;ex.Click+=(s,e)=>ExportProfiles();settingsFlow.Controls.Add(ex);
             var im=Theme.Button("Импорт настроек");im.Width=235;im.Click+=(s,e)=>ImportProfiles();settingsFlow.Controls.Add(im);
             Section("Дополнительные режимы","Настройка произвольных наборов экранов.");AddCustomProfiles();
-            Section("Диагностика","Проверка режимов, звука, геймпадов и журнал DEV.");AddDevDiagnostics();
+            Section("Диагностика",VersionInfo.IsDev?"Проверка режимов, звука, геймпадов и журнал DEV.":"Проверка режимов, звука и журнал переключений.");AddDevDiagnostics();
             var log=Theme.Button("Журнал переключений");log.Width=235;log.Click+=(s,e)=>{try{string path=Path.Combine(Store.Root,"GameSwitch.log");if(File.Exists(path))Launch(path);else Report("Журнал пока пуст.");}catch(Exception err){Report(err.Message,true);}};settingsFlow.Controls.Add(log);
             var preview=Theme.Button("Предпросмотр профилей");preview.Width=235;preview.Click+=(s,e)=>{try{PreviewProfiles();}catch(Exception err){Report(err.Message,true);}};settingsFlow.Controls.Add(preview);
             var test=Theme.Button("Проверить текущий звук");test.Width=235;test.Click+=(s,e)=>{System.Media.SystemSounds.Asterisk.Play();Report("Тест текущего устройства Windows.");};settingsFlow.Controls.Add(test);

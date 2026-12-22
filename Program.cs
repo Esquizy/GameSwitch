@@ -88,7 +88,7 @@ namespace GameSwitch {
             var keys=c.Keys; c.Keys=(int[])defaults.Keys.Clone();
             if(keys!=null)Array.Copy(keys,c.Keys,Math.Min(keys.Length,8));
             var pads=c.Pads;c.Pads=new PadBinding[8];if(pads!=null)Array.Copy(pads,c.Pads,Math.Min(pads.Length,8));
-            c.Remaps=(c.Remaps??new List<PadRemap>()).Where(PadRemap.Valid).GroupBy(x=>x.Binding.Device+":"+x.Binding.Buttons).Select(x=>x.First()).Take(32).ToList();
+            c.Remaps=(VersionInfo.IsDev?c.Remaps??new List<PadRemap>():new List<PadRemap>()).Where(PadRemap.Valid).GroupBy(x=>x.Binding.Device+":"+x.Binding.Buttons).Select(x=>x.First()).Take(32).ToList();
             var oldOutputs=c.Outputs;c.Outputs=new string[4];if(oldOutputs!=null)Array.Copy(oldOutputs,c.Outputs,Math.Min(4,oldOutputs.Length));
             var oldMics=c.Microphones;c.Microphones=new[]{"auto","auto","auto","auto"};if(oldMics!=null)Array.Copy(oldMics,c.Microphones,Math.Min(4,oldMics.Length));
             for(int i=0;i<4;i++)if(String.IsNullOrEmpty(c.Microphones[i]))c.Microphones[i]="auto";

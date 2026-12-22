@@ -12,7 +12,7 @@ namespace GameSwitch {
         readonly Form host;readonly Func<bool> enabled;readonly Timer animation;
         readonly HashSet<Control> watched=new HashSet<Control>();
         readonly Random random=new Random(24);
-        readonly float[] x=new float[64],y=new float[64],speed=new float[64];
+        readonly float[] x=new float[88],y=new float[88],speed=new float[88];
         bool active,disposed;
         public static bool InSeason(DateTime now){return (now.Month==12&&now.Day>=20)||(now.Month==1&&now.Day<=14);}
         public HolidayPanel(Form window,Func<bool> enabled){

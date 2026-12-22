@@ -205,7 +205,7 @@ namespace GameSwitch {
             startHidden=hidden; cfg=Store.Load();
             if(cfg.Startup)try{RepairStartup(true);}catch(Exception ex){Store.Log("Startup path: "+ex.Message);}
             try { pc=DisplayProfile.Load(Store.Pc);tv=DisplayProfile.Load(Store.Tv);combined=DisplayProfile.Load(Store.Combined); } catch(Exception ex){Store.Log(ex.ToString());lastStatus="Ошибка чтения профиля: "+ex.Message;}
-            Text="GameSwitch · DEV"; Font=Theme.Font(10); BackColor=Theme.Bg; ForeColor=Theme.Ink;
+            Text=VersionInfo.IsDev?"GameSwitch · DEV":"GameSwitch"; Font=Theme.Font(10); BackColor=Theme.Bg; ForeColor=Theme.Ink;
             FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(1160,820); MinimumSize=new Size(720,500); Padding=new Padding(7);
             AutoScaleMode=AutoScaleMode.Font; Icon=Theme.MakeIcon();
             CreateLayout(); holiday=new HolidayPanel(this,()=>cfg.HolidayEffects); MakeTray();
@@ -287,7 +287,7 @@ namespace GameSwitch {
             var header=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,9,0,0)};
             var brand=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom,Width=58,Height=58,Margin=new Padding(0,0,14,0)};header.Controls.Add(brand);
             var brandText=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,Width=440,Height=68,Margin=new Padding(0)};
-            brandText.Controls.Add(Theme.Label("GameSwitch  /  DEV",25,true));brandText.Controls.Add(Theme.Label("Играй там, где удобно",10,false,Theme.Sub));header.Controls.Add(brandText);root.Controls.Add(header,0,0);
+            brandText.Controls.Add(Theme.Label(VersionInfo.IsDev?"GameSwitch  /  DEV":"GameSwitch",25,true));brandText.Controls.Add(Theme.Label("Играй там, где удобно",10,false,Theme.Sub));header.Controls.Add(brandText);root.Controls.Add(header,0,0);
             var nav=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0)};
             homeNav=Theme.Button("Режимы",true);homeNav.Width=120;settingsNav=Theme.Button("Настройки");settingsNav.Width=134;
             homeNav.Click+=(s,e)=>ShowPage(false);settingsNav.Click+=(s,e)=>ShowPage(true);nav.Controls.Add(homeNav);nav.Controls.Add(settingsNav);changesNav=Theme.Button("Что нового");changesNav.Width=135;changesNav.Click+=(s,e)=>ShowChanges();nav.Controls.Add(changesNav);root.Controls.Add(nav,0,1);
@@ -306,7 +306,7 @@ namespace GameSwitch {
             updateBanner.Controls.Add(updateBannerText);updateBanner.Controls.Add(updateBannerButton);footerGrid.Controls.Add(updateBanner,1,0);
             root.Controls.Add(footerGrid,0,3);UpdateUpdateUi();
         }
-        TableLayoutPanel modeGrid;Control[] modeHolders;FlowLayoutPanel optionalModes; int modeColumns,modeCount;
+        Button rebindScreensButton;TableLayoutPanel modeGrid;Control[] modeHolders;FlowLayoutPanel optionalModes; int modeColumns,modeCount;
         void BuildHome(){
             home=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
             var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
@@ -314,7 +314,11 @@ namespace GameSwitch {
             table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var state=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0)};
-            current=Theme.Label("Текущая конфигурация",17,true);sub=Theme.Label("Проверка устройств…",10,false,Theme.Sub);state.Controls.Add(current);sub.AutoSize=false;sub.Height=24;sub.AutoEllipsis=true;state.Controls.Add(sub);state.Resize+=(s,e)=>sub.Width=Math.Max(100,state.ClientSize.Width);table.Controls.Add(state,0,0);
+            current=Theme.Label("Текущая конфигурация",17,true);sub=Theme.Label("Проверка устройств…",10,false,Theme.Sub);state.Controls.Add(current);sub.AutoSize=false;sub.Height=24;sub.AutoEllipsis=true;state.Controls.Add(sub);state.Resize+=(s,e)=>sub.Width=Math.Max(100,state.ClientSize.Width);
+            var stateHeader=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
+            stateHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));stateHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,200));
+            rebindScreensButton=Theme.Button("Обновить экраны");rebindScreensButton.Dock=DockStyle.Top;rebindScreensButton.Height=36;rebindScreensButton.Margin=new Padding(4,4,4,0);rebindScreensButton.Click+=(s,e)=>RebindScreens();
+            stateHeader.Controls.Add(state,0,0);stateHeader.Controls.Add(rebindScreensButton,1,0);table.Controls.Add(stateHeader,0,0);
             modeGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=new Padding(0)};
             cardTips=new ToolTip{AutoPopDelay=12000,InitialDelay=450,ReshowDelay=150};
             cards=new[]{new ModeCard("Режим ПК","Мониторы и наушники","pc"),new ModeCard("ТВ + наушники","Телевизор и гарнитура","tv"),new ModeCard("ТВ + динамики","Телевизор и HDMI-звук","tv"),new ModeCard("ПК + ТВ","Расширенный рабочий стол","pc"),new ModeCard("Быстрое переключение","ПК ↔ последний ТВ-режим","switch")};
@@ -416,7 +420,7 @@ namespace GameSwitch {
             AddCloseSetting();AddToastSettings();
             updateCheck=Check("Автоматически проверять обновления",cfg.AutoUpdate);settingsFlow.Controls.Add(updateCheck);updateCheck.CheckedChanged+=(s,e)=>{try{cfg.AutoUpdate=updateCheck.Checked;Store.Save(cfg);if(cfg.AutoUpdate)nextUpdate=DateTime.UtcNow;}catch(Exception ex){Report(ex.Message,true);}};
             var save=Theme.Button("Сохранить настройки",true);save.Width=260;save.Click+=(s,e)=>SaveSettings();/* save button pinned below settings */ AddSaveBar(save);
-            Section("Обновления DEV","Новый EXE загружается из GitHub Releases после проверки SHA-256. Установка только с подтверждения.");
+            Section(VersionInfo.IsDev?"Обновления DEV":"Обновления","Новый EXE загружается из GitHub Releases после проверки SHA-256. Установка только с подтверждения.");
             updateInfo=Theme.Label("Установлена версия "+VersionInfo.Display,10,false,Theme.Sub);settingsFlow.Controls.Add(updateInfo);lastUpdateLabel=Theme.Label("",9,false,Theme.Sub);settingsFlow.Controls.Add(lastUpdateLabel);
             updateButton=Theme.Button("Проверить обновления");updateButton.Width=270;updateButton.Click+=(s,e)=>CheckUpdates(true);settingsFlow.Controls.Add(updateButton);
             var log=Theme.Button("Открыть папку настроек и логов");log.Width=300;log.Click+=(s,e)=>{Directory.CreateDirectory(Store.Root);Launch(Store.Root);};settingsFlow.Controls.Add(log);
@@ -485,6 +489,51 @@ namespace GameSwitch {
                 if(microphones!=null)for(int i=0;i<4;i++){string selected=Selected(microphones[i])??cfg.Microphones[i];AudioHints.FillMic(microphones[i],sources,selected,suggested,showAudio!=null&&showAudio.Checked);}
                 if(report)Report("Звук и микрофоны найдены. Проверьте устройства и сохраните настройки.");
             }catch(Exception ex){Store.Log("Audio list: "+ex.Message);if(report)Report(ex.Message,true);}
+        }
+        internal static DisplayProfile KeepScreenProfile(DisplayProfile old,List<ScreenTarget> selected,List<ScreenTarget> all,DisplayProfile now,out bool trustedPath){
+            trustedPath=false;
+            if(old!=null){
+                try{
+                    Dictionary<string,string> ids;var rebound=Discovery.Rebind(old,all,out ids);
+                    if(rebound!=null&&rebound.Targets.SequenceEqual(selected.Select(x=>x.Id).OrderBy(x=>x,StringComparer.Ordinal))){
+                        trustedPath=Object.ReferenceEquals(old,rebound);return rebound;
+                    }
+                }catch(Exception ex){Store.Log("Screen role rebind: "+ex.Message);}
+            }
+            return Discovery.Profile(selected,now);
+        }
+        void RebindScreens(){
+            if(busy||testingController)return;
+            busy=true;padLearn=-1;if(controllers!=null)controllers.Reset();UpdatePadButtons();UpdateButtons();
+            try{
+                using(var dialog=new ScreenRebindDialog(pc,tv,cfg)){
+                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                    var screens=dialog.Screens;var now=Displays.Capture();bool pcUnchanged,tvUnchanged;
+                    var nextPc=KeepScreenProfile(pc,dialog.Monitors,screens,now,out pcUnchanged);
+                    var nextTv=KeepScreenProfile(tv,new List<ScreenTarget>{dialog.Tv},screens,now,out tvUnchanged);
+                    if(nextPc.SharesTarget(nextTv))throw new InvalidOperationException("Телевизор не может одновременно быть монитором ПК.");
+                    if(!pcUnchanged)Displays.ValidateProfile(nextPc);if(!tvUnchanged)Displays.ValidateProfile(nextTv);
+                    // Keep all non-display settings and roll both profiles back if saving fails.
+                    var previousPc=pc;var previousTv=tv;var previousCombined=combined;
+                    var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+                    var previousCfg=serializer.Deserialize<Config>(serializer.Serialize(cfg));
+                    string[] paths={Store.Pc,Store.Pc+".identity.json",Store.Tv,Store.Tv+".identity.json",Store.Combined,Store.Combined+".identity.json",Path.Combine(Store.Root,"settings.json")};
+                    var backup=paths.ToDictionary(x=>x,x=>File.Exists(x)?File.ReadAllBytes(x):null);
+                    try{
+                        nextPc.Save(Store.Pc);nextTv.Save(Store.Tv);
+                        cfg.PcTrusted=pcUnchanged&&cfg.PcTrusted;cfg.TvTrusted=tvUnchanged&&cfg.TvTrusted;
+                        pc=nextPc;tv=nextTv;cfg.TvName=dialog.Tv.Name;cfg.TvIdentity=Discovery.IdentityMap(new[]{dialog.Tv}).Values.FirstOrDefault();
+                        InvalidateCombinedIfNeeded();Store.Save(cfg);
+                    }catch{
+                        pc=previousPc;tv=previousTv;combined=previousCombined;cfg=previousCfg;
+                        foreach(var entry in backup){if(entry.Value!=null)Store.Atomic(entry.Key,f=>f.Write(entry.Value,0,entry.Value.Length));else if(File.Exists(entry.Key))File.Delete(entry.Key);}
+                        throw;
+                    }
+                    UpdateProfileLabels();try{LoadTvChoices();}catch(Exception ex){Store.Log("TV choices: "+ex.Message);}
+                    Report("Экраны перепривязаны. Звук, микрофон и хоткеи не изменены."+(previousCombined!=null&&combined==null?" Настройте режим ПК + ТВ заново.":""));
+                }
+            }catch(Exception ex){Report("Перепривязка экранов: "+ex.Message,true);}
+            finally{busy=false;RefreshState();UpdateButtons();if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
         }
         void QuickSetup(){
             if(busy)return;
@@ -730,7 +779,7 @@ namespace GameSwitch {
             }catch(Exception ex){current.Text="Не удалось прочитать дисплеи";sub.Text=ex.Message;}
             UpdateButtons();
         }
-        void UpdateButtons(){if(cards!=null)foreach(var c in cards)c.Enabled=!busy;}
+        void UpdateButtons(){if(cards!=null)foreach(var c in cards)c.Enabled=!busy;if(rebindScreensButton!=null)rebindScreensButton.Enabled=!busy;}
         static void Launch(string uri){Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}
         string TrySteam(bool open){
             try{Launch(open?"steam://open/bigpicture":"steam://close/bigpicture");Store.Log("Steam protocol: "+(open?"open":"close"));return null;}
