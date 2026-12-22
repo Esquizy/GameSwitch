@@ -165,26 +165,6 @@ namespace GameSwitch {
         protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);SetValue(value-e.Delta/120*72);}
     }
 
-    internal sealed class ConfirmDisplay : Form {
-        int seconds=15; System.Windows.Forms.Timer timer; Label count;
-        public ConfirmDisplay() {
-            Text="Проверка GameSwitch"; FormBorderStyle=FormBorderStyle.FixedDialog; StartPosition=FormStartPosition.CenterScreen;
-            Size=new Size(460,220); MaximizeBox=false; MinimizeBox=false; TopMost=true; BackColor=Theme.Bg; ForeColor=Theme.Ink;
-            Font=Theme.Font(10); ShowInTaskbar=true;
-            var body=new FlowLayoutPanel { Dock=DockStyle.Fill, FlowDirection=FlowDirection.TopDown, Padding=new Padding(24), WrapContents=false };
-            body.Controls.Add(Theme.Label("Видите изображение?",17,true));
-            count=Theme.Label("Автоматический возврат через 15 секунд",10,false,Theme.Sub); body.Controls.Add(count);
-            var row=new FlowLayoutPanel { Width=400,Height=55,WrapContents=false,Margin=new Padding(0,14,0,0) };
-            var yes=Theme.Button("Сохранить режим",true);yes.Width=190;yes.DialogResult=DialogResult.OK;
-            var no=Theme.Button("Вернуть назад");no.Width=170;no.DialogResult=DialogResult.Cancel;
-            row.Controls.Add(yes);row.Controls.Add(no);body.Controls.Add(row);Controls.Add(body);
-            AcceptButton=yes;CancelButton=no;
-            timer=new System.Windows.Forms.Timer { Interval=1000 };
-            timer.Tick+=(s,e)=>{seconds--;count.Text="Автоматический возврат через "+seconds+" сек.";if(seconds<=0){DialogResult=DialogResult.Cancel;Close();}};
-            Shown+=(s,e)=>timer.Start(); FormClosed+=(s,e)=>{timer.Stop();timer.Dispose();};
-        }
-    }
-
     internal sealed partial class MainForm : Form {
         
         [DllImport("user32.dll",SetLastError=true)] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
@@ -197,7 +177,6 @@ namespace GameSwitch {
         DarkCombo headphones,tvAudio; DarkSlider padHold; DarkCombo[] microphones; KeyField[] fields; CheckBox startup,steam,trayCheck,updateCheck,showAudio,padEnabled; Label updateInfo; Button updateButton; DarkSlider delay;
         NotifyIcon tray; System.Windows.Forms.Timer refresh;
         bool busy,exit,session,emergencyQueued,startHidden,hotkeysReady;
-        ConfirmDisplay confirm;
         ControllerInput controllers; System.Windows.Forms.Timer padTimer; Label padStatus; Button[] padButtons; int padLearn=-1; DateTime learnUntil;
         NavigationStrip navigation; Label lastUpdateLabel;
         bool checkingUpdate; ReleaseInfo availableUpdate; DateTime nextUpdate=DateTime.UtcNow.AddSeconds(5);
@@ -537,7 +516,7 @@ namespace GameSwitch {
                     pc=newPc;tv=newTv;cfg.TvName=dialog.Tv.Name;cfg.TvIdentity=Discovery.IdentityMap(new[]{dialog.Tv}).Values.FirstOrDefault();InvalidateCombinedIfNeeded();
                     cfg.Headphones=dialog.Headphones;cfg.TvAudio=dialog.TvAudio;Store.Save(cfg);
                     headphones.SelectedIndex=-1;tvAudio.SelectedIndex=-1;LoadAudio(false);UpdateProfileLabels();ShowPage(false);
-                    Report("Готово! Выберите режим. Первое переключение нужно подтвердить.");
+                    Report("Готово! Выберите режим — экраны переключатся автоматически.");
                 }
             }catch(Exception ex){Report("Автонастройка: "+ex.Message,true);ShowPage(true);}
             finally{busy=false;RefreshState();if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
@@ -597,7 +576,7 @@ namespace GameSwitch {
                 if(MessageBox.Show(this,"Сохранить текущие активные дисплеи ("+snapshot.Count+") как "+(television?"ТВ":"ПК")+"?\n"+ScreenDetails(snapshot,screens),"Профиль GameSwitch",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
                 Discovery.Remember(snapshot,screens);snapshot.Save(television?Store.Tv:Store.Pc);
                 if(television){tv=snapshot;cfg.TvTrusted=false;var picked=screens.FirstOrDefault(x=>snapshot.Targets.Contains(x.Id));if(picked!=null){cfg.TvName=picked.Name;cfg.TvIdentity=Discovery.IdentityMap(new[]{picked}).Values.FirstOrDefault();}}else{pc=snapshot;cfg.PcTrusted=false;}InvalidateCombinedIfNeeded();
-                Store.Save(cfg);UpdateProfileLabels();Report("Профиль сохранён. При первом переключении будет проверка изображения.");RefreshState();
+                Store.Save(cfg);UpdateProfileLabels();Report("Профиль сохранён. Переключение выполняется автоматически.");RefreshState();
             }catch(Exception ex){Report(ex.Message,true);}
         }
         void SaveSettings(){
@@ -840,17 +819,16 @@ namespace GameSwitch {
                 if(!same||needsPreference||primaryChange){
                     before.Save(Store.Pending);hasPending=true;attempted=true;Report("Переключение дисплеев…");
                     if(!same)await Task.Run(()=>Displays.Apply(target));
-                    if(mode==3&&target.Count>1&&!DisplayModes.IsExtended(Displays.Capture()))throw new InvalidOperationException("Windows не создала расширенный рабочий стол.");
                     if(needsPreference)displayWarning=await Task.Run(()=>DisplayModes.Apply(tvTarget,cfg.TvWidth,cfg.TvHeight,cfg.TvHz));
                     if(primaryChange){var active=Displays.Capture();if(!PrimaryMatches(active,primary))await Task.Run(()=>Displays.Apply(DisplayModes.Primary(active,primary)));}
+                    // Verify the final Windows configuration, not just the first Apply call.
+                    // Keep the rollback snapshot until all display changes have been checked.
+                    var actual=await Task.Run(()=>Displays.Capture());
+                    Displays.VerifyTargets(target,actual);
+                    if(mode==3&&target.Count>1&&!DisplayModes.IsExtended(actual))throw new InvalidOperationException("Windows не создала расширенный рабочий стол.");
+                    if(primaryChange&&!PrimaryMatches(actual,primary))throw new InvalidOperationException("Windows не назначила выбранный основной дисплей.");
                     if(emergencyQueued&&!emergency)throw new OperationCanceledException("Аварийный возврат");
-                    bool test=custom!=null|| (!same&&before.SameTargets(target))|| (mode==0?!cfg.PcTrusted:mode==3?!cfg.CombinedTrusted:!cfg.TvTrusted);
-                    if((test||needsPreference||primaryChange)&&!emergency){
-                        confirm=new ConfirmDisplay();confirm.StartPosition=FormStartPosition.Manual;var area=Screen.PrimaryScreen.WorkingArea;confirm.Location=new Point(area.Left+(area.Width-confirm.Width)/2,area.Top+(area.Height-confirm.Height)/2);
-                        if(confirm.ShowDialog()!=DialogResult.OK){confirm.Dispose();confirm=null;throw new OperationCanceledException("Проверка отменена. Возвращаем дисплеи.");}
-                        confirm.Dispose();confirm=null;
-                    }
-                    if(!emergency){var actual=Displays.Capture();if(custom==null)SaveActualProfile(mode,actual);else{Discovery.Remember(actual,Discovery.Detect());custom.Paths=actual.Paths;custom.Modes=actual.Modes;custom.Identities=actual.Identities;Store.Save(cfg);}}
+                    if(!emergency){if(custom==null)SaveActualProfile(mode,actual);else{Discovery.Remember(actual,Discovery.Detect());custom.Paths=actual.Paths;custom.Modes=actual.Modes;custom.Identities=actual.Identities;Store.Save(cfg);}}
                 }
                 if(same&&target.Modes.Length==0)SaveActualProfile(mode,Displays.Capture());
                 if(hasPending){File.Delete(Store.Pending);hasPending=false;}
@@ -900,7 +878,6 @@ namespace GameSwitch {
               if(failure!=null){
                 Exception ex=failure;
                 Store.Log(ex.ToString());
-                if(confirm!=null){confirm.Dispose();confirm=null;}
                 if(attempted && hasPending && before!=null){
                     try{
                         Report("Возврат предыдущих дисплеев…");

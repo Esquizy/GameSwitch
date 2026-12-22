@@ -183,7 +183,7 @@ namespace GameSwitch {
             if(name.Contains("удержания"))return "Сколько секунд удерживать комбинацию, чтобы случайно не переключить экран.";
             if(name.Contains("автозапуска"))return "Пауза только при запуске вместе с Windows. Даёт драйверам время обнаружить мониторы и ТВ.";
             if(name.Contains("Steam"))return "Пауза после смены дисплея перед запуском Big Picture.";
-            if(name.Contains("Аварийный"))return "Возвращает мониторы ПК, даже если проверка изображения не завершилась.";
+            if(name.Contains("Аварийный"))return "Возвращает мониторы ПК, даже если переключение ещё не завершилось.";
             if(name.Contains("микрофон"))return "Авто ищет микрофон гарнитуры; можно оставить текущий или выбрать вручную.";
             return "Настройте «"+name+"» для выбранного действия; затем сохраните настройки.";
         }
@@ -217,7 +217,7 @@ namespace GameSwitch {
             }
             home.Visible=false;settings.Visible=false;UpdateUpdateUi();changesPage.Visible=true;changesPage.BringToFront();homeNav.BackColor=settingsNav.BackColor=Theme.Panel;homeNav.ForeColor=settingsNav.ForeColor=Theme.Ink;if(changesNav!=null){changesNav.BackColor=Theme.Accent;changesNav.ForeColor=Theme.Bg;}
         }
-        void Emergency(){if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();if(confirm!=null){emergencyQueued=true;confirm.DialogResult=DialogResult.Cancel;confirm.Close();}else if(busy)emergencyQueued=true;else BeginInvoke(new Action(()=>RunMode(0,true)));}
+        void Emergency(){if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();if(busy)emergencyQueued=true;else BeginInvoke(new Action(()=>RunMode(0,true)));}
         void ShowQuickMenu(){
             if(busy)return;if(quickMenu!=null&&!quickMenu.IsDisposed){quickMenu.Close();return;}
             int active=ActiveMode();var names=new List<string>();var actions=new List<Action>();

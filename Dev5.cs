@@ -53,7 +53,7 @@ namespace GameSwitch {
                     flow.Controls.Add(Theme.Label("Звук",11,true));var output=AudioCombo();output.Width=590;output.Items.Add(new AudioDevice{Id="keep",Name="Не менять",State=1});foreach(var d in Audio.List())output.Items.Add(d);output.SelectedIndex=0;for(int i=1;i<output.Items.Count;i++)if(((AudioDevice)output.Items[i]).Id==(old==null?currentAudio:old.Output))output.SelectedIndex=i;flow.Controls.Add(output);
                     flow.Controls.Add(Theme.Label("Микрофон",11,true));var mic=AudioCombo();mic.Width=590;mic.Items.Add(new AudioDevice{Id="keep",Name="Не менять",State=1});foreach(var d in Audio.List(1))mic.Items.Add(d);mic.SelectedIndex=0;for(int i=1;i<mic.Items.Count;i++)if(((AudioDevice)mic.Items[i]).Id==(old==null?"keep":old.Mic))mic.SelectedIndex=i;flow.Controls.Add(mic);
                     flow.Controls.Add(Theme.Label("Хоткей (Delete — удалить назначение)",11,true));var key=new KeyField(old==null?0:old.Key);key.Width=590;flow.Controls.Add(key);
-                    var info=Theme.Label("Для точных разрешений и частот сначала настройте выбранные экраны в Windows и сохраните их здесь. При новом составе параметры будут запомнены после подтверждения.",10,false,Theme.Sub);info.MaximumSize=new Size(590,0);flow.Controls.Add(info);
+                    var info=Theme.Label("Для точных разрешений и частот сначала настройте выбранные экраны в Windows и сохраните их здесь. При новом составе параметры будут запомнены после успешного переключения.",10,false,Theme.Sub);info.MaximumSize=new Size(590,0);flow.Controls.Add(info);
                     var save=Theme.Button("Сохранить",true);save.Width=175;flow.Controls.Add(save);f.Controls.Add(flow);
                     save.Click+=(s,e)=>{
                         try{

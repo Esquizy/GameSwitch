@@ -123,6 +123,10 @@ namespace GameSwitch {
                 if(rc!=0)throw new Win32Exception(rc,"Windows не подтвердила новый путь дисплея (код "+rc+").");
             }finally{if(p!=IntPtr.Zero)Marshal.FreeHGlobal(p);if(m!=IntPtr.Zero)Marshal.FreeHGlobal(m);}
         }
+        internal static void VerifyTargets(DisplayProfile expected,DisplayProfile actual) {
+            if(expected==null||actual==null||expected.Count==0||!actual.SameTargets(expected))
+                throw new InvalidOperationException("Активные дисплеи не совпали с профилем.");
+        }
         internal static uint ApplyFlags(uint chosen,bool persist) {
             if(persist&&chosen!=SUPPLIED)throw new InvalidOperationException("Для системного сохранения нужен полный режим дисплеев.");
             return chosen|APPLY|(persist?SAVE_TO_DATABASE:0u);
