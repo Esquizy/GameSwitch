@@ -68,12 +68,12 @@ namespace GameSwitch {
         }
         public static int Run(){
             try{
-                var gate=new IsolationGate();var pressed=new PadReport{Buttons=0x1000,LT=200,LX=16000};var neutral=new PadReport();
-                Assert(gate.Filter(pressed).Buttons==0,"bridge waits for initial neutral");
-                gate.Filter(neutral);Assert(gate.Filter(pressed).LX==16000,"bridge normal forwarding");
-                gate.SetMuted(true);Assert(gate.Filter(pressed).Neutral,"bridge suppresses buttons and axes");
-                gate.SetMuted(false);Assert(gate.Filter(pressed).Neutral,"held buttons not leaked after menu");
-                gate.Filter(neutral);Assert(gate.Filter(pressed).Buttons==0x1000,"bridge resumes after release");
+                var isolationGate=new IsolationGate();var pressed=new PadReport{Buttons=0x1000,LT=200,LX=16000};var neutral=new PadReport();
+                Assert(isolationGate.Filter(pressed).Buttons==0,"bridge waits for initial neutral");
+                isolationGate.Filter(neutral);Assert(isolationGate.Filter(pressed).LX==16000,"bridge normal forwarding");
+                isolationGate.SetMuted(true);Assert(isolationGate.Filter(pressed).Neutral,"bridge suppresses buttons and axes");
+                isolationGate.SetMuted(false);Assert(isolationGate.Filter(pressed).Neutral,"held buttons not leaked after menu");
+                isolationGate.Filter(neutral);Assert(isolationGate.Filter(pressed).Buttons==0x1000,"bridge resumes after release");
                 Assert(System.Runtime.InteropServices.Marshal.SizeOf(typeof(PadReport))==12,"XUSB report layout");
                 var sonyBytes=new byte[64];sonyBytes[0]=1;sonyBytes[1]=128;sonyBytes[2]=128;sonyBytes[3]=128;sonyBytes[4]=128;sonyBytes[5]=20;sonyBytes[8]=0x28;
                 PadReport sonyReport;Assert(PadReport.Sony("HID:054C:0CE6",sonyBytes,out sonyReport)&&sonyReport.Buttons==0x1000&&sonyReport.LT==20,"DualSense USB mapping");
