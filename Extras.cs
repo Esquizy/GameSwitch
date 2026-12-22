@@ -242,9 +242,9 @@ namespace GameSwitch {
                     var area=Screen.FromHandle(original).WorkingArea;
                     popup.Location=new Point(area.Left+(area.Width-popup.Width)/2,area.Top+(area.Height-popup.Height)/2);
                 }
-                if(controllers!=null)controllers.ResetMenu();
+                MuteIsolation(true);if(controllers!=null)controllers.ResetMenu();
                 popup.FormClosed+=(sender,args)=>{
-                    quickMenu=null;menuTransition=true;
+                    quickMenu=null;menuTransition=true;MuteIsolation(false);
                     if(controllers!=null){controllers.StopMenu();controllers.Reset();}
                     Store.Log("Quick menu closed: choice="+choice+" emergency="+emergencyQueued);
                     if(IsDisposed){menuTransition=false;return;}
@@ -260,7 +260,7 @@ namespace GameSwitch {
                 };
                 menuTransition=false;popup.Show();
                 await FocusQuickMenu(popup,original);
-            }catch(Exception ex){menuTransition=false;if(controllers!=null)controllers.StopMenu();Store.Log("Quick menu: "+ex);Report("Не удалось открыть быстрое меню: "+ex.Message,true);if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
+            }catch(Exception ex){menuTransition=false;MuteIsolation(false);if(controllers!=null)controllers.StopMenu();Store.Log("Quick menu: "+ex);Report("Не удалось открыть быстрое меню: "+ex.Message,true);if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
         }
         async void ShowQuickMenu(){
             if(busy||menuTransition)return;if(quickMenu!=null&&!quickMenu.IsDisposed){quickMenu.Close();return;}

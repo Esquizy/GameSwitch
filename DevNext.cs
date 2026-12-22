@@ -88,6 +88,7 @@ namespace GameSwitch {
         void AddDevDiagnostics(){
             if(!VersionInfo.IsDev)return;
             var gamepad=Theme.Button("Тестирование геймпада");gamepad.Width=275;gamepad.Click+=(s,e)=>ShowControllerTest();settingsFlow.Controls.Add(gamepad);
+            var isolation=Theme.Button("Изоляция геймпада (DEV)");isolation.Width=275;isolation.Click+=(s,e)=>ShowIsolationSettings();settingsFlow.Controls.Add(isolation);
             var export=Theme.Button("Экспорт логов DEV");export.Width=235;export.Click+=(s,e)=>ExportLogs();settingsFlow.Controls.Add(export);
             var bring=Theme.Button("Вывести игру на передний план");bring.Width=330;bring.Click+=(s,e)=>BringGameForward();settingsFlow.Controls.Add(bring);
         }

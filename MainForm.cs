@@ -189,7 +189,7 @@ namespace GameSwitch {
             FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(1160,820); MinimumSize=new Size(720,500); Padding=new Padding(7);
             AutoScaleMode=AutoScaleMode.Font; Icon=Theme.MakeIcon();
             CreateLayout(); holiday=new HolidayPanel(this,()=>cfg.HolidayEffects); MakeTray();
-            controllers=new ControllerInput(Handle);padTimer=new System.Windows.Forms.Timer{Interval=50};padTimer.Tick+=(s,e)=>PollPads();padTimer.Start();
+            controllers=new ControllerInput(Handle);controllers.SonyReport=ObserveSony;controllers.DeviceRemoved=h=>{if(lastSony==h)lastSony=IntPtr.Zero;if(bridge!=null)bridge.Removed(h);};padTimer=new System.Windows.Forms.Timer{Interval=50};padTimer.Tick+=(s,e)=>PollPads();padTimer.Start();
             // Initialize on the UI message loop, even if the form has never been shown.
             Action initialize=async ()=>{
                 try {
@@ -211,7 +211,7 @@ namespace GameSwitch {
                 }catch(Exception ex){Report(ex.Message,true);}
             };
             FormClosing+=ClosingChoice;
-            FormClosed+=(s,e)=>{if(holiday!=null)holiday.Dispose();refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
+            FormClosed+=(s,e)=>{if(holiday!=null)holiday.Dispose();refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}StopIsolation();if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
             Resize+=(s,e)=>{UpdateFramePadding();if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
             refresh=new System.Windows.Forms.Timer{Interval=3000};refresh.Tick+=(s,e)=>{if(!busy&&!testingController){if(Visible)RefreshState();else if(DateTime.UtcNow>=nextScreenScan){nextScreenScan=DateTime.UtcNow.AddSeconds(9);try{RefreshBindings(Discovery.Detect());}catch{}}}WatchGameWindows();if(cfg.AutoUpdate&&!busy&&!testingController&&!checkingUpdate&&DateTime.UtcNow>=nextUpdate){nextUpdate=DateTime.UtcNow.AddHours(1);CheckUpdates(false);}};refresh.Start();
             BeginInvoke(initialize);

@@ -67,6 +67,9 @@ namespace GameSwitch {
         readonly Dictionary<IntPtr,HidDevice> hids=new Dictionary<IntPtr,HidDevice>();
         bool xinput=true;
         public bool Testing {get;set;}
+        public int ExcludedXInputIndex=-1;
+        public Action<IntPtr,string,byte[]> SonyReport;
+        public Action<IntPtr> DeviceRemoved;
         readonly Dictionary<string,string> testLast=new Dictionary<string,string>();
         readonly Dictionary<string,DateTime> rawTimes=new Dictionary<string,DateTime>();
         readonly List<string> testLines=new List<string>();
@@ -95,6 +98,7 @@ namespace GameSwitch {
             if(menuActive&&MenuDevice(device)){int action=s.MenuGate.Update(mask,nav);if(action!=0&&menuEvents.Count<32)menuEvents.Enqueue(action);}
         }
         public void Remove(IntPtr h){
+            if(DeviceRemoved!=null)DeviceRemoved(h);
             HidDevice d;if(hids.TryGetValue(h,out d)){if(d.Preparsed!=IntPtr.Zero)Marshal.FreeHGlobal(d.Preparsed);hids.Remove(h);}
             states.Remove("hid"+h.ToInt64());
         }
@@ -134,6 +138,7 @@ namespace GameSwitch {
                     Marshal.Copy(IntPtr.Add(p,(int)header+8+i*len),report,0,len);
                     if(Testing)Trace("Raw HID "+(d==null?"XInput/unknown "+h.ToInt64():d.Device),BitConverter.ToString(report,0,Math.Min(report.Length,96)));
                     if(d==null)continue;
+                    if(SonyReport!=null&&d.Device.StartsWith("HID:054C:"))SonyReport(h,d.Device,report);
                     uint n=(uint)usages.Length;
                     if(HidP_GetUsages(0,9,0,usages,ref n,d.Preparsed,report,(uint)len)!=0x00110000)continue;
                     ulong mask=0;for(int j=0;j<(int)n&&j<usages.Length;j++)if(usages[j]>=1&&usages[j]<=64)mask|=1UL<<(usages[j]-1);
@@ -144,6 +149,7 @@ namespace GameSwitch {
         public void Poll(){
             if(xinput)try{
                 for(uint i=0;i<4;i++){XState x;string key="x"+i;
+                    if((int)i==ExcludedXInputIndex){states.Remove(key);continue;}
                     if(XInputGetState(i,out x)==0){ulong mask=(ulong)x.Buttons;if(x.LT>180)mask|=1UL<<16;if(x.RT>180)mask|=1UL<<17;int nav=(mask&0x1000)!=0?3:(mask&0x2000)!=0?4:(mask&1)!=0?1:(mask&2)!=0?2:0;Set(key,"XINPUT","Xbox / XInput",mask,nav);}
                     else states.Remove(key);
                 }
