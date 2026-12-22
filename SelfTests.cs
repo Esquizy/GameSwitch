@@ -46,6 +46,26 @@ namespace GameSwitch {
                 host.Close();
             }
         }
+        static void TestTrayLaunch(bool openLater){
+            using(var host=new Form{ShowInTaskbar=false,Width=320,Height=180})
+            using(var timeout=new Timer{Interval=3000}){
+                bool initialized=false,wasHidden=false,opened=false,timedOut=false;
+                int visibleCount=0;
+                host.VisibleChanged+=(s,e)=>{if(host.Visible)visibleCount++;};
+                var handle=host.Handle;
+                host.BeginInvoke(new Action(()=>{
+                    initialized=true;wasHidden=!host.Visible&&visibleCount==0;
+                    if(openLater){host.Show();opened=host.Visible;host.Hide();}
+                    host.Close();
+                }));
+                timeout.Tick+=(s,e)=>{timedOut=true;timeout.Stop();Application.ExitThread();};
+                timeout.Start();
+                Program.RunWindow(host,true);
+                timeout.Stop();
+                Assert(!timedOut&&initialized&&wasHidden,"tray initializes without a visible window");
+                Assert(openLater?opened&&visibleCount==1:visibleCount==0,"tray permits explicit open, and exits while hidden");
+            }
+        }
         public static int Run(){
             try{
                 var a=Target(1,new[]{1,2});var b=Target(2,new[]{1});var p=Discovery.Profile(new List<ScreenTarget>{a,b},null);
@@ -69,6 +89,14 @@ namespace GameSwitch {
                 Assert(Object.ReferenceEquals(refreshed,old)&&!refreshed.Targets.Contains(extra.Id),"automatic refresh never assigns new screen roles");
                 Assert(Discovery.Rebind(old,new List<ScreenTarget>(),out ids)==null&&old.Targets.Length==2,"no detected screens preserves saved profile");
                 Assert(Discovery.Rebind(null,new List<ScreenTarget>{a,b},out ids)==null,"automatic refresh never creates unconfigured profile");
+                Assert(Displays.ApplyFlags(0x20,true)==0x2a0&&Displays.ApplyFlags(0x20,false)==0xa0&&Displays.ApplyFlags(0x10,false)==0x90,"only full PC persistence adds database flag");
+                bool rejected=false;try{Displays.ApplyFlags(0x10,true);}catch(InvalidOperationException){rejected=true;}Assert(rejected,"path-only database saving rejected");
+                var pcFull=new DisplayProfile{Paths=p.Paths,Modes=new byte[DisplayProfile.ModeSize*2]};
+                var tvOnly=Discovery.Profile(new List<ScreenTarget>{extra},null);
+                Assert(Displays.CanPersistPc(pcFull,p,tvOnly),"exact PC targets may persist");
+                Assert(!Displays.CanPersistPc(p,p,tvOnly)&&!Displays.CanPersistPc(pcFull,tvOnly,p)&&!Displays.CanPersistPc(pcFull,p,p)&&!Displays.CanPersistPc(pcFull,null,tvOnly),"reject incomplete, mismatched and TV-overlapping layouts");
+                var bootSerializer=new JavaScriptSerializer();
+                Assert(bootSerializer.Deserialize<Config>("{}").PreferPcAtBoot&&!bootSerializer.Deserialize<Config>("{\"PreferPcAtBoot\":false}").PreferPcAtBoot,"boot priority migration and explicit opt-out");
                 var hp=new AudioDevice{Id="hp",Name="Headphones",State=1,FormFactor=3};
                 var tv=new AudioDevice{Id="tv",Name="Yandex TV",State=8,FormFactor=9};
                 var ghost=new AudioDevice{Id="ghost",Name="NVIDIA Output",State=8,FormFactor=9};
@@ -115,6 +143,7 @@ namespace GameSwitch {
                 Assert(!Updates.TryReleaseVersion("v0.2.2-dev.1",false,out channelVersion)&&!Updates.TryReleaseVersion("garbage",true,out channelVersion),"wrong tag rejected");
                 TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
+                TestTrayLaunch(false);TestTrayLaunch(true);
                 return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
         }

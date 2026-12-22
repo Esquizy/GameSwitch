@@ -290,7 +290,7 @@ namespace GameSwitch {
                 string error=BindHotkeys(next.Keys);if(error!=null){next.Keys=cfg.Keys;BindHotkeys(next.Keys);Report(error,true);}
                 cfg=next;Store.Save(cfg);
                 for(int i=0;i<8;i++){fields[i].Value=cfg.Keys[i];fields[i].Text=KeyField.Format(cfg.Keys[i]);}
-                headphones.SelectedIndex=-1;tvAudio.SelectedIndex=-1;foreach(var combo in microphones)combo.SelectedIndex=-1;LoadAudio(false);padEnabled.Checked=cfg.PadEnabled;padHold.Value=cfg.PadHoldMs;delay.Value=cfg.Delay;steam.Checked=cfg.Steam;trayCheck.Checked=cfg.Tray;updateCheck.Checked=cfg.AutoUpdate;closeChoice.SelectedIndex=cfg.CloseAction;SyncDev4Settings();startupDelayChoice.Value=cfg.StartupDelay;extraModesCheck.Checked=cfg.ExtraModes;holidayCheck.Checked=cfg.HolidayEffects;LayoutModes();UpdatePadButtons();UpdateProfileLabels();RefreshState();Report("Импорт завершён. "+warning);
+                headphones.SelectedIndex=-1;tvAudio.SelectedIndex=-1;foreach(var combo in microphones)combo.SelectedIndex=-1;LoadAudio(false);padEnabled.Checked=cfg.PadEnabled;padHold.Value=cfg.PadHoldMs;delay.Value=cfg.Delay;steam.Checked=cfg.Steam;trayCheck.Checked=cfg.Tray;updateCheck.Checked=cfg.AutoUpdate;closeChoice.SelectedIndex=cfg.CloseAction;SyncDev4Settings();startupDelayChoice.Value=cfg.StartupDelay;bootPcCheck.Checked=cfg.PreferPcAtBoot;extraModesCheck.Checked=cfg.ExtraModes;holidayCheck.Checked=cfg.HolidayEffects;LayoutModes();UpdatePadButtons();UpdateProfileLabels();RefreshState();Report("Импорт завершён. "+warning);
             }}catch(Exception ex){Report(ex.Message,true);}
         }
     }

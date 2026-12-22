@@ -27,6 +27,7 @@ namespace GameSwitch {
         public DisplayIdentity TvIdentity {get;set;}
         public int StartupDelay {get;set;}
         public bool ExtraModes {get;set;}
+        public bool PreferPcAtBoot {get;set;}
         public bool HolidayEffects {get;set;}
         public string Headphones { get; set; }
         public string TvAudio { get; set; }
@@ -56,7 +57,7 @@ namespace GameSwitch {
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
         public List<CustomScreenProfile> CustomProfiles {get;set;}
-        public Config() { Remaps=new List<PadRemap>(); HolidayEffects=true; StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Pads[4]=ControllerInput.DefaultQuickBinding(); Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
+        public Config() { Remaps=new List<PadRemap>(); HolidayEffects=true; PreferPcAtBoot=true; StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Pads[4]=ControllerInput.DefaultQuickBinding(); Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -112,6 +113,19 @@ namespace GameSwitch {
     }
     internal static class Program {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        // Application.Run(Form) always makes its main form visible.
+        // A tray session owns its message loop without assigning MainForm.
+        internal static void RunWindow(Form window,bool hidden){
+            if(!hidden){Application.Run(window);return;}
+            using(var context=new ApplicationContext()){
+                bool stopping=false;
+                FormClosedEventHandler closed=(s,e)=>{if(!stopping){stopping=true;context.ExitThread();}};
+                EventHandler disposed=(s,e)=>{if(!stopping){stopping=true;context.ExitThread();}};
+                window.FormClosed+=closed;window.Disposed+=disposed;
+                try{Application.Run(context);}
+                finally{window.FormClosed-=closed;window.Disposed-=disposed;}
+            }
+        }
         [STAThread] static void Main(string[] args) {
             if(args.Length==1&&args[0]=="--self-test"){Environment.Exit(SelfTests.Run());return;}
             SetProcessDPIAware();
@@ -137,7 +151,7 @@ namespace GameSwitch {
             bool first;
             using (var mutex = new Mutex(true, "Local\\GameSwitch_V1", out first)) {
                 if (!first) { MessageBox.Show("GameSwitch уже работает. Откройте его через значок рядом с часами.", "GameSwitch"); return; }
-                try { bool hidden=args.Length>0&&args[0]=="--tray";if(hidden)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); Application.Run(new MainForm(hidden)); }
+                try { bool boot=args.Length>0&&args[0]=="--startup";bool hidden=boot||(args.Length>0&&args[0]=="--tray");if(boot)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); using(var window=new MainForm(hidden,boot))RunWindow(window,hidden); }
                 catch (Exception ex) { Store.Log(ex.ToString()); MessageBox.Show(ex.ToString(), "GameSwitch: ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }

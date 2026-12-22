@@ -85,7 +85,7 @@ namespace GameSwitch {
     }
 
     internal static class Displays {
-        const uint ONLY_ACTIVE = 2, SUPPLIED = 0x20, VALIDATE = 0x40, APPLY = 0x80, DATABASE_CURRENT = 0xF;
+        const uint ONLY_ACTIVE = 2, SUPPLIED = 0x20, VALIDATE = 0x40, APPLY = 0x80, SAVE_TO_DATABASE = 0x200, DATABASE_CURRENT = 0xF;
         [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
         [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint numPaths, IntPtr paths, ref uint numModes, IntPtr modes, IntPtr topology);
         [DllImport("user32.dll")] static extern int SetDisplayConfig(uint numPaths, IntPtr paths, uint numModes, IntPtr modes, uint flags);
@@ -123,8 +123,22 @@ namespace GameSwitch {
                 if(rc!=0)throw new Win32Exception(rc,"Windows не подтвердила новый путь дисплея (код "+rc+").");
             }finally{if(p!=IntPtr.Zero)Marshal.FreeHGlobal(p);if(m!=IntPtr.Zero)Marshal.FreeHGlobal(m);}
         }
-        public static void Apply(DisplayProfile profile) {
+        internal static uint ApplyFlags(uint chosen,bool persist) {
+            if(persist&&chosen!=SUPPLIED)throw new InvalidOperationException("Для системного сохранения нужен полный режим дисплеев.");
+            return chosen|APPLY|(persist?SAVE_TO_DATABASE:0u);
+        }
+        internal static bool CanPersistPc(DisplayProfile active,DisplayProfile pc,DisplayProfile tv) {
+            return active!=null&&pc!=null&&active.Count>0&&active.Modes.Length>0&&active.SameTargets(pc)&&!active.SharesTarget(tv);
+        }
+        public static void SaveActivePc(DisplayProfile pc,DisplayProfile tv) {
+            var active=Capture();
+            if(!CanPersistPc(active,pc,tv))throw new InvalidOperationException("Активные экраны не совпадают с режимом ПК; системный профиль не изменён.");
+            Apply(active,true);
+            Store.Log("PC display layout saved to Windows persistence database.");
+        }
+        public static void Apply(DisplayProfile profile,bool persist=false) {
             if (profile == null) throw new InvalidOperationException("Сначала сохраните профиль.");
+            if(persist&&profile.Modes.Length==0)throw new InvalidOperationException("Для системного сохранения нужен полный режим дисплеев.");
             IntPtr p = IntPtr.Zero, m = IntPtr.Zero;
             try {
                 p = Marshal.AllocHGlobal(profile.Paths.Length); if(profile.Modes.Length>0)m = Marshal.AllocHGlobal(profile.Modes.Length);
@@ -136,11 +150,11 @@ namespace GameSwitch {
                 int rc = SetDisplayConfig(np, p, nm, m, chosen | VALIDATE);
                 if(rc!=0&&nm==0){chosen=SUPPLIED|0x400;rc=SetDisplayConfig(np,p,nm,m,chosen|VALIDATE);}
                 if (rc != 0) throw new Win32Exception(rc, "Windows не приняла сохранённую конфигурацию. Проверьте подключения и пересохраните профиль (код " + rc + ").");
-                rc = SetDisplayConfig(np, p, nm, m, chosen | APPLY);
+                rc = SetDisplayConfig(np, p, nm, m, ApplyFlags(chosen,persist));
                 if (rc != 0) throw new Win32Exception(rc, "Не удалось переключить дисплеи (код " + rc + ").");
                 for (int i = 0; i < 10; i++) {
                     Thread.Sleep(350);
-                    try { if (Capture().SameTargets(profile)) return; } catch { }
+                    try { if (persist?Capture().SameDesktop(profile):Capture().SameTargets(profile)) return; } catch { }
                 }
                 throw new InvalidOperationException("Активные дисплеи не совпали с профилем.");
             } finally { if (p != IntPtr.Zero) Marshal.FreeHGlobal(p); if (m != IntPtr.Zero) Marshal.FreeHGlobal(m); }
@@ -272,6 +286,5 @@ namespace GameSwitch {
         }
     }
 }
-
 
 
