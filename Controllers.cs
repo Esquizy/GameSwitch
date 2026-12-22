@@ -7,6 +7,14 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 namespace GameSwitch {
+    internal sealed class MenuFocusGate {
+        DateTime? since;
+        public bool Update(bool foreground,DateTime now){
+            if(!foreground){since=null;return false;}
+            if(!since.HasValue||now<since.Value)since=now;
+            return (now-since.Value).TotalMilliseconds>=400;
+        }
+    }
     internal sealed class MenuInputGate {
         bool ready;int pending;
         public void Reset(){ready=false;pending=0;}

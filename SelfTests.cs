@@ -152,7 +152,9 @@ namespace GameSwitch {
                 Assert(gate.Update(false,1)==1&&gate.Update(false,0)==0&&gate.Update(true,0)==0,"menu navigation on edge");
                 Assert(gate.Update(false,3)==0&&gate.Update(false,2)==0&&gate.Update(true,0)==3&&gate.Update(true,0)==0,"confirm once on full release");
                 Assert(gate.Update(false,4)==0&&gate.Update(true,0)==4,"cancel on release");
-                Assert(MainForm.BigPictureTitle("Steam Big Picture Mode")&&MainForm.BigPictureTitle("Big Picture")&&!MainForm.BigPictureTitle("Steam"),"Big Picture title identification");
+                var focusGate=new MenuFocusGate();var now=DateTime.UtcNow;
+                Assert(!focusGate.Update(false,now)&&!focusGate.Update(true,now)&&!focusGate.Update(true,now.AddMilliseconds(399))&&focusGate.Update(true,now.AddMilliseconds(400)),"menu waits for stable foreground");
+                Assert(!focusGate.Update(false,now.AddMilliseconds(450))&&!focusGate.Update(true,now.AddMilliseconds(500))&&focusGate.Update(true,now.AddMilliseconds(900)),"focus loss resets readiness");
                 TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 TestTrayLaunch(false);TestTrayLaunch(true);

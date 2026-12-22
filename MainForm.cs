@@ -544,7 +544,7 @@ namespace GameSwitch {
                 }
                 if(!cfg.PadEnabled){controllers.Reset();return;}
                 if(busy||menuTransition){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
-                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(nav!=0)quickMenu.Navigate(nav);return;}
+                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}if(!quickMenu.ControllerReady(GetForegroundWindow()==quickMenu.Handle)){controllers.ResetMenu();return;}int nav=controllers.MenuAction();if(nav!=0)quickMenu.Navigate(nav);return;}
                 if(fields.Any(f=>f.Focused)){controllers.Reset();return;}
                 int action=controllers.Action(cfg.Pads,cfg.PadHoldMs);
                 if(action>=0){DispatchPadAction(action);return;}
@@ -789,7 +789,7 @@ namespace GameSwitch {
             if(!emergency&&tv==null){Report("Сначала настройте экраны.",true);ShowWindow();QuickSetup();return false;}
             return true;
         }
-        async void RunMode(int mode,bool emergency,CustomScreenProfile custom=null,bool reopenSteam=false){
+        async void RunMode(int mode,bool emergency,CustomScreenProfile custom=null){
             if(!ReadyForSwitch(emergency))return;
             try{RefreshBindings(Discovery.Detect());}catch(Exception ex){Report("Не удалось обновить экраны: "+ex.Message,true);return;}
             if(custom==null&&mode==3&&combined==null){ShowWindow();if(!ConfigureCombined())return;}
@@ -864,7 +864,7 @@ namespace GameSwitch {
                         else warnings.Add("Микрофон: нет уверенного выбора, текущий оставлен.");
                     }
                 }catch(Exception micError){Store.Log(micError.ToString());warnings.Add("Микрофон: "+micError.Message);}
-                if(custom==null&&(cfg.Steam||reopenSteam)&&!emergency){
+                if(custom==null&&cfg.Steam&&!emergency){
                     if((mode==0||mode==3)&&(session||wasTv)){
                         if(Process.GetProcessesByName("steam").Length>0){string err=TrySteam(false);if(err!=null)warnings.Add(err);}
                         session=false;await RestoreSteamWindow();
@@ -894,8 +894,7 @@ namespace GameSwitch {
                 if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}
             }
         }
-        void ToggleAudio(){ToggleAudioWithMenuPause(false);}
-        async void ToggleAudioWithMenuPause(bool paused){
+        async void ToggleAudio(){
             if(busy||menuTransition||(quickMenu!=null&&!quickMenu.IsDisposed))return;
             busy=true;UpdateButtons();Report("Поиск доступных устройств звука…");
             List<AudioDevice> available=null;string currentId=null;
@@ -905,9 +904,9 @@ namespace GameSwitch {
             }catch(Exception ex){Store.Log(ex.ToString());Report("Не удалось получить устройства: "+ex.Message,true);}
             finally{busy=false;UpdateButtons();}
             if(emergencyQueued){emergencyQueued=false;RunMode(0,true);return;}
-            if(available==null||available.Count==0){Report("Нет доступных устройств вывода.",true);if(paused)ResumeMenuSteam();return;}
+            if(available==null||available.Count==0){Report("Нет доступных устройств вывода.",true);return;}
             var list=available;var names=list.Select(x=>(x.Id==currentId?"✓  ":"")+x.Name).ToArray();
-            await OpenManagedMenu(names,(i,wasPaused)=>{if(wasPaused)ResumeMenuSteam();SelectManualAudio(list[i]);},"Вывод звука",paused);
+            await OpenManagedMenu(names,i=>SelectManualAudio(list[i]),"Вывод звука");
         }
         async void SelectManualAudio(AudioDevice target){
             if(busy)return;busy=true;UpdateButtons();var watch=System.Diagnostics.Stopwatch.StartNew();
