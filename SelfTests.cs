@@ -73,6 +73,11 @@ namespace GameSwitch {
                 cfg.CustomProfiles.Add(new CustomScreenProfile{Name="TV plus monitor",Paths=p.Paths,Modes=p.Modes,Primary=a.Id,Output="keep",Mic="keep"});
                 var customRoundtrip=ser.Deserialize<Config>(ser.Serialize(cfg));Assert(customRoundtrip.CustomProfiles[0].Snapshot().SameTargets(p),"custom profile serialization");
                 Assert(new Config().Keys.Count(k=>k!=0)==3,"minimal default hotkeys");
+                var freshConfig=new Config();var quick=freshConfig.Pads[4];
+                Assert(freshConfig.Pads.Count(x=>x!=null)==1&&ControllerInput.Matches(quick,"XINPUT",0x330)&&ControllerInput.Matches(quick,"HID:054C:0CE6",0x330),"single cross-controller default quick switch");
+                Assert(!ControllerInput.Matches(quick,"XINPUT",0x300)&&!ControllerInput.Matches(quick,"XINPUT",0x1330)&&!ControllerInput.Matches(quick,"HID:1234:5678",0x330),"exact safe default chord");
+                var blank=new Config{Pads=new PadBinding[8]};Store.Normalize(blank);Assert(blank.Pads.All(x=>x==null),"cleared controller hotkeys stay cleared");
+                var freshRoundtrip=ser.Deserialize<Config>(ser.Serialize(freshConfig));Assert(ControllerInput.Matches(freshRoundtrip.Pads[4],"XINPUT",0x330),"default chord config roundtrip");
                 Assert(new Config().PadHoldMs==2000&&new Config().Microphones.All(x=>x=="auto"),"new default settings");
                 TestDropDown();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}

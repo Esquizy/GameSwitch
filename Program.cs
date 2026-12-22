@@ -50,7 +50,7 @@ namespace GameSwitch {
         public int PadHoldMs { get; set; }
         public string[] Microphones { get; set; }
         public List<CustomScreenProfile> CustomProfiles {get;set;}
-        public Config() { StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
+        public Config() { StartupDelay=12; CustomProfiles=new List<CustomScreenProfile>(); Steam = true; Tray = true; AutoUpdate = true; Delay = 5; LastTvMode=1; PadEnabled=true; PadHoldMs=2000; Microphones=new[]{"auto","auto","auto","auto"}; FocusGames=true;ToastEnabled=true;ToastSeconds=5;ToastPosition=8;Outputs=new string[4]; Pads=new PadBinding[8]; Pads[4]=ControllerInput.DefaultQuickBinding(); Keys = new int[] { 0, 0, 0, 0, 0x00030076, 0x00030077, 0x00030075, 0 }; }
     }
     internal static class Store {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VersionInfo.DataFolder);
@@ -99,48 +99,6 @@ namespace GameSwitch {
         public static void Save(Config c) {
             Atomic(Settings, f => { var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(c)); f.Write(b,0,b.Length); });
         }
-        // One-time migration; leave DEV data intact and keep the previous stable files as a backup.
-        public static void OfferDevMigration(){
-            string dev=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"GameSwitch-dev");
-            string done=Path.Combine(Root,"dev-migration-v020.done");
-            if(File.Exists(done)||!File.Exists(Path.Combine(dev,"settings.json")))return;
-            if(File.Exists(Pending)||File.Exists(Path.Combine(dev,"rollback.gsprofile")))return;
-            string[] names={"settings.json","pc.gsprofile","pc.gsprofile.identity.json","tv.gsprofile","tv.gsprofile.identity.json","combined.gsprofile","combined.gsprofile.identity.json"};
-            bool existing=names.Any(name=>File.Exists(Path.Combine(Root,name)));
-            if(existing&&MessageBox.Show("Найдены настройки GameSwitch DEV. Перенести игровые режимы, хоткеи и устройства в основную версию? Старые настройки будут сохранены в резервной копии.","GameSwitch — перенос настроек",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button1)!=DialogResult.Yes){
-                Atomic(done,f=>{});return;
-            }
-            // Validate the source before touching stable files.
-            var source=new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(Path.Combine(dev,"settings.json")));
-            if(source==null)throw new InvalidDataException("Настройки DEV повреждены.");
-            foreach(string name in new[]{"pc.gsprofile","tv.gsprofile","combined.gsprofile"})if(File.Exists(Path.Combine(dev,name)))DisplayProfile.Load(Path.Combine(dev,name));
-            string backup=Path.Combine(Root,"Before-DEV-migration-"+Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(backup);
-            foreach(string name in names){string old=Path.Combine(Root,name);if(File.Exists(old))File.Copy(old,Path.Combine(backup,name));}
-            try{
-                foreach(string name in names){
-                    string src=Path.Combine(dev,name),dest=Path.Combine(Root,name);
-                    if(File.Exists(src))Atomic(dest,f=>{var bytes=File.ReadAllBytes(src);f.Write(bytes,0,bytes.Length);});
-                    else if(File.Exists(dest))File.Delete(dest);
-                }
-                Atomic(done,f=>{});
-            }catch{
-                foreach(string name in names){
-                    string saved=Path.Combine(backup,name),dest=Path.Combine(Root,name);
-                    if(File.Exists(saved))Atomic(dest,f=>{var bytes=File.ReadAllBytes(saved);f.Write(bytes,0,bytes.Length);});
-                    else if(File.Exists(dest))File.Delete(dest);
-                }
-                throw;
-            }
-            // If DEV had autostart enabled, direct Windows to the installed stable EXE.
-            try{
-                using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")){
-                    if(source.Startup)key.SetValue("GameSwitch","\""+Application.ExecutablePath+"\" --tray");
-                    else key.DeleteValue("GameSwitch",false);
-                }
-            }catch(Exception ex){Log("Migration autostart: "+ex.Message);}
-            Log("DEV configuration copied to stable; backup: "+backup);
-        }
         public static void Log(string message) {
             try { lock (LogLock) { Directory.CreateDirectory(Root); File.AppendAllText(Path.Combine(Root,"GameSwitch.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine, Encoding.UTF8); } } catch { }
         }
@@ -171,7 +129,7 @@ namespace GameSwitch {
             bool first;
             using (var mutex = new Mutex(true, "Local\\GameSwitch_V1", out first)) {
                 if (!first) { MessageBox.Show("GameSwitch уже работает. Откройте его через значок рядом с часами.", "GameSwitch"); return; }
-                try { try{Store.OfferDevMigration();}catch(Exception migration){Store.Log("DEV migration: "+migration.Message);MessageBox.Show("Не удалось перенести настройки DEV: "+migration.Message,"GameSwitch",MessageBoxButtons.OK,MessageBoxIcon.Warning);} bool hidden=args.Length>0&&args[0]=="--tray";if(hidden)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); Application.Run(new MainForm(hidden)); }
+                try { bool hidden=args.Length>0&&args[0]=="--tray";if(hidden)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); Application.Run(new MainForm(hidden)); }
                 catch (Exception ex) { Store.Log(ex.ToString()); MessageBox.Show(ex.ToString(), "GameSwitch: ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
