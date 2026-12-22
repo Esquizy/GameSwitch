@@ -39,7 +39,7 @@ namespace GameSwitch {
                 add("Изменить",()=>{var p=list.SelectedItem as CustomScreenProfile;if(p!=null&&EditCustom(p,f))reload();});
                 add("Удалить",()=>{var p=list.SelectedItem as CustomScreenProfile;if(p==null||MessageBox.Show(f,"Удалить профиль «"+p.Name+"»?","GameSwitch",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;cfg.CustomProfiles.Remove(p);Store.Save(cfg);BindHotkeys(cfg.Keys);reload();});
                 add("Применить",()=>{var p=list.SelectedItem as CustomScreenProfile;if(p!=null){f.Close();BeginInvoke(new Action(()=>RunMode(3,false,p)));}});
-                flow.Controls.Add(row);f.Controls.Add(flow);f.ShowDialog(this);
+                flow.Controls.Add(row);f.Controls.Add(flow);f.ShowDialog(this);LayoutModes();
             }
         }
         bool EditCustom(CustomScreenProfile old,Form owner){
@@ -77,4 +77,6 @@ namespace GameSwitch {
         }
     }
 }
+
+
 

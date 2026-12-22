@@ -14,6 +14,26 @@ namespace GameSwitch {
         [System.Web.Script.Serialization.ScriptIgnore] public ulong Buttons {get { ulong v; return UInt64.TryParse(Mask,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out v)?v:0; }}
         public override string ToString(){return Label??"Не назначено";}
     }
+    public sealed class PadRemap {
+        public PadBinding Binding {get;set;}
+        public int Key {get;set;}
+        public int Action {get;set;}
+        public static bool Single(ulong mask){return mask!=0&&(mask&(mask-1))==0;}
+        public static bool Valid(PadRemap m){return m!=null&&m.Binding!=null&&!String.IsNullOrEmpty(m.Binding.Device)&&Single(m.Binding.Buttons)&&(m.Action>=0&&m.Action<8||m.Action==-1&&m.Key>=8&&m.Key<=254);}
+        public override string ToString(){return ControllerInput.Caption(Binding)+"  →  "+(Action<0?((System.Windows.Forms.Keys)Key).ToString():Names[Action]);}
+        internal static readonly string[] Names={"Режим ПК","ТВ + наушники","ТВ + динамики","Переключить звук","Быстрое переключение","Аварийный возврат","Быстрое меню","ПК + ТВ"};
+        [StructLayout(LayoutKind.Explicit,Size=40)] struct Input {
+            [FieldOffset(0)] public uint Type;
+            [FieldOffset(8)] public ushort Vk;
+            [FieldOffset(12)] public uint Flags;
+        }
+        [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] inputs,int size);
+        internal static void SendKey(int key){
+            var down=new Input{Type=1,Vk=(ushort)key};var up=new Input{Type=1,Vk=(ushort)key,Flags=2};
+            uint result=SendInput(2,new[]{down,up},Marshal.SizeOf(typeof(Input)));
+            if(result!=2){if(result==1)SendInput(1,new[]{up},Marshal.SizeOf(typeof(Input)));throw new InvalidOperationException("Windows не приняла переназначенную клавишу (возможна защита приложения).");}
+        }
+    }
     internal sealed class ControllerInput : IDisposable {
         [StructLayout(LayoutKind.Sequential)] struct RawDevice {public ushort Page,Usage;public uint Flags;public IntPtr Target;}
         [StructLayout(LayoutKind.Sequential)] struct XState { public uint Packet;public ushort Buttons;public byte LT,RT;public short LX,LY,RX,RY; }
@@ -33,15 +53,30 @@ namespace GameSwitch {
         readonly Dictionary<string,State> states=new Dictionary<string,State>();
         readonly Dictionary<IntPtr,HidDevice> hids=new Dictionary<IntPtr,HidDevice>();
         bool xinput=true;
+        public bool Testing {get;set;}
+        readonly Dictionary<string,string> testLast=new Dictionary<string,string>();
+        readonly Dictionary<string,DateTime> rawTimes=new Dictionary<string,DateTime>();
+        readonly List<string> testLines=new List<string>();
+        public string TestTrace {get{return String.Join(Environment.NewLine,testLines.ToArray());}}
+        public PadBinding LastTestButton {get;private set;}
+        public void StartTest(){LastTestButton=null;testLast.Clear();rawTimes.Clear();testLines.Clear();Testing=true;}
+        void Trace(string key,string value){
+            if(!Testing||!VersionInfo.IsDev)return;if(key.StartsWith("Raw HID")){DateTime last;if(rawTimes.TryGetValue(key,out last)&&(DateTime.UtcNow-last).TotalMilliseconds<100)return;rawTimes[key]=DateTime.UtcNow;}string previous;if(testLast.TryGetValue(key,out previous)&&previous==value)return;testLast[key]=value;
+            string line=DateTime.Now.ToString("HH:mm:ss.fff")+" "+key+" "+value;testLines.Add(line);if(testLines.Count>200)testLines.RemoveAt(0);Store.Log("Pad test "+line);
+        }
         public bool RawAvailable {get;private set;}
         public string Status {get;private set;}
         public ControllerInput(IntPtr hwnd){
             RawAvailable=RegisterRawInputDevices(new[]{new RawDevice{Page=1,Usage=4,Flags=0x2100,Target=hwnd},new RawDevice{Page=1,Usage=5,Flags=0x2100,Target=hwnd}},2,(uint)Marshal.SizeOf(typeof(RawDevice)));
         }
         void Set(string key,string device,string name,ulong mask,int nav=0){
+            Trace(key+" "+device,"mask=0x"+mask.ToString("X")+" "+DescribeBinding(device,mask,name));
             State s;
             if(!states.TryGetValue(key,out s)){s=new State{Device=device,Name=name,Since=DateTime.UtcNow,Armed=mask==0};states.Add(key,s);}
-            if(s.Mask!=mask){s.Mask=mask;s.Since=DateTime.UtcNow;}
+            if(s.Mask!=mask){
+                if(Testing&&s.Mask==0&&PadRemap.Single(mask))LastTestButton=new PadBinding{Device=device,Mask=mask.ToString("X",CultureInfo.InvariantCulture),Label=DescribeBinding(device,mask,name)};
+                s.Mask=mask;s.Since=DateTime.UtcNow;
+            }
             if(mask==0){s.Armed=true;s.Fired=false;}
             s.Last=DateTime.UtcNow;s.Nav=nav;
         }
@@ -77,12 +112,14 @@ namespace GameSwitch {
             var p=Marshal.AllocHGlobal((int)size);
             try{
                 if(GetRawInputData(lparam,0x10000003,p,ref size,header)==0xffffffff||Marshal.ReadInt32(p)!=2)return;
-                IntPtr h=Marshal.ReadIntPtr(p,8);var d=Open(h);if(d==null)return;
+                IntPtr h=Marshal.ReadIntPtr(p,8);var d=Open(h);if(d==null&&!Testing)return;
                 int len=Marshal.ReadInt32(p,(int)header), count=Marshal.ReadInt32(p,(int)header+4);
                 if(len<=0||count<=0||((long)len*count+header+8)>size)return;
                 var report=new byte[len];var usages=new ushort[128];
                 for(int i=0;i<count;i++){
                     Marshal.Copy(IntPtr.Add(p,(int)header+8+i*len),report,0,len);
+                    if(Testing)Trace("Raw HID "+(d==null?"XInput/unknown "+h.ToInt64():d.Device),BitConverter.ToString(report,0,Math.Min(report.Length,96)));
+                    if(d==null)continue;
                     uint n=(uint)usages.Length;
                     if(HidP_GetUsages(0,9,0,usages,ref n,d.Preparsed,report,(uint)len)!=0x00110000)continue;
                     ulong mask=0;for(int j=0;j<(int)n&&j<usages.Length;j++)if(usages[j]>=1&&usages[j]<=64)mask|=1UL<<(usages[j]-1);
@@ -159,6 +196,15 @@ namespace GameSwitch {
             }
             return -1;
         }
+        public PadRemap TakeRemap(List<PadRemap> mappings,PadBinding[] ordinary,int holdMs){
+            if(!VersionInfo.IsDev||mappings==null)return null;
+            var now=DateTime.UtcNow;
+            foreach(var s in states.Values){
+                if(!s.Armed||s.Fired||!PadRemap.Single(s.Mask)||ordinary.Any(b=>Matches(b,s.Device,s.Mask)))continue;
+                foreach(var m in mappings)if(PadRemap.Valid(m)&&Matches(m.Binding,s.Device,s.Mask)&&(now-s.Since).TotalMilliseconds>=(m.Action<0?50:holdMs)){s.Fired=true;return m;}
+            }
+            return null;
+        }
         public void Dispose(){
             foreach(var h in hids.Keys.ToArray())Remove(h);
             states.Clear();
@@ -166,3 +212,5 @@ namespace GameSwitch {
         }
     }
 }
+
+

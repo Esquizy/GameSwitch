@@ -47,6 +47,8 @@ namespace GameSwitch {
                 Assert(Discovery.Rebind(old,new List<ScreenTarget>{moved,duplicate,b},out ids)==null,"ambiguous serial rejected");
                 Assert(Discovery.Rebind(old,new List<ScreenTarget>{a},out ids)==null,"missing monitor preserves profile");
                 Assert(Discovery.ResolveIdentity(old.Identities[a.Id],new List<ScreenTarget>{a,moved})==a,"exact device path wins");
+                bool unchanged;var kept=MainForm.KeepScreenProfile(old,new List<ScreenTarget>{a,b},new List<ScreenTarget>{a,b},null,out unchanged);Assert(unchanged&&Object.ReferenceEquals(kept,old),"manual screen rebind preserves unchanged profile");
+                var changed=MainForm.KeepScreenProfile(old,new List<ScreenTarget>{a},new List<ScreenTarget>{a,b},null,out unchanged);Assert(!unchanged&&changed.Count==1&&changed.Targets[0]==a.Id,"manual screen rebind changes selected roles");
                 var hp=new AudioDevice{Id="hp",Name="Headphones",State=1,FormFactor=3};
                 var tv=new AudioDevice{Id="tv",Name="Yandex TV",State=8,FormFactor=9};
                 var ghost=new AudioDevice{Id="ghost",Name="NVIDIA Output",State=8,FormFactor=9};
@@ -79,6 +81,18 @@ namespace GameSwitch {
                 var blank=new Config{Pads=new PadBinding[8]};Store.Normalize(blank);Assert(blank.Pads.All(x=>x==null),"cleared controller hotkeys stay cleared");
                 var freshRoundtrip=ser.Deserialize<Config>(ser.Serialize(freshConfig));Assert(ControllerInput.Matches(freshRoundtrip.Pads[4],"XINPUT",0x330),"default chord config roundtrip");
                 Assert(new Config().PadHoldMs==2000&&new Config().Microphones.All(x=>x=="auto"),"new default settings");
+                Assert(HolidayPanel.InSeason(new DateTime(2026,12,25))&&HolidayPanel.InSeason(new DateTime(2027,1,7))&&!HolidayPanel.InSeason(new DateTime(2027,1,15)),"season dates");
+                var portable=new PortableSettings{Format=2,Settings=new Config(),MonitorCount=2,Custom=new List<PortableMode>{new PortableMode{Name="TV",Screens=new[]{"tv"}}}};
+                var parsed=ser.Deserialize<PortableSettings>(ser.Serialize(portable));Assert(parsed.Format==2&&parsed.MonitorCount==2&&parsed.Custom[0].Screens[0]=="tv"&&!parsed.Settings.ExtraModes,"portable profile roundtrip");
+                var mapped=new Config{Remaps=new List<PadRemap>{new PadRemap{Binding=new PadBinding{Device="HID:1234:5678",Mask="10000"},Key=77,Action=-1},new PadRemap{Binding=new PadBinding{Device="XINPUT",Mask="3"},Action=6}}};
+                var restored=ser.Deserialize<Config>(ser.Serialize(mapped));Store.Normalize(restored);
+                Assert(VersionInfo.IsDev?(restored.Remaps.Count==1&&restored.Remaps[0].Key==77&&PadRemap.Single(restored.Remaps[0].Binding.Buttons)):restored.Remaps.Count==0,"DEV mapping roundtrip and single-button validation");
+                Assert(MainForm.FrameHit(new System.Drawing.Point(1,1),new System.Drawing.Size(800,600),7)==13&&MainForm.FrameHit(new System.Drawing.Point(799,599),new System.Drawing.Size(800,600),7)==17&&MainForm.FrameHit(new System.Drawing.Point(400,300),new System.Drawing.Size(800,600),7)==1,"custom frame hit zones");
+                Assert(HolidayPanel.SnowBounds(new System.Drawing.Rectangle(10,10,20,20))==new System.Drawing.Rectangle(8,8,24,24),"snow exclusion padding");
+                Version channelVersion;
+                Assert(Updates.TryReleaseVersion("v0.2.2-dev.1",true,out channelVersion)==VersionInfo.IsDev,"DEV update channel");
+                Assert(Updates.TryReleaseVersion("v0.2.2",false,out channelVersion)==!VersionInfo.IsDev,"stable update channel");
+                Assert(!Updates.TryReleaseVersion("v0.2.2-dev.1",false,out channelVersion)&&!Updates.TryReleaseVersion("garbage",true,out channelVersion),"wrong tag rejected");
                 TestDropDown();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 return 0;
@@ -86,4 +100,6 @@ namespace GameSwitch {
         }
     }
 }
+
+
 

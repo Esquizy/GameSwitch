@@ -75,6 +75,74 @@ namespace GameSwitch {
         }
     }
 
+    internal sealed class ScreenRebindDialog : Form {
+        readonly DarkCombo television;readonly CheckedListBox monitors;readonly Label info;readonly Button save;
+        readonly DisplayProfile oldPc,oldTv;readonly Config cfg;
+        List<ScreenTarget> screens=new List<ScreenTarget>();
+        HashSet<string> checkedIds=new HashSet<string>();bool filling,initialized;
+        public List<ScreenTarget> Screens {get{return screens;}}
+        public ScreenTarget Tv {get{return television.SelectedItem as ScreenTarget;}}
+        public List<ScreenTarget> Monitors {get{return monitors.CheckedItems.Cast<ScreenTarget>().ToList();}}
+        public ScreenRebindDialog(DisplayProfile pc,DisplayProfile tv,Config settings){
+            oldPc=pc;oldTv=tv;cfg=settings;
+            Text="GameSwitch · Обновить экраны";Icon=Theme.MakeIcon();StartPosition=FormStartPosition.CenterParent;
+            ClientSize=new Size(650,475);MinimumSize=new Size(570,410);BackColor=Theme.Bg;ForeColor=Theme.Ink;Font=Theme.Font(10);MinimizeBox=false;
+            var grid=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=7,BackColor=Theme.Bg};
+            foreach(int height in new[]{37,45,28,40,28})grid.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));grid.RowStyles.Add(new RowStyle(SizeType.Absolute,52));
+            grid.Controls.Add(Theme.Label("Обновить экраны",20,true),0,0);
+            info=Theme.Label("Поиск подключённых экранов…",10,false,Theme.Sub);info.AutoSize=false;info.Dock=DockStyle.Fill;grid.Controls.Add(info,0,1);
+            grid.Controls.Add(Theme.Label("Телевизор",12,true),0,2);
+            television=new DarkCombo{Dock=DockStyle.Fill,Margin=new Padding(0,0,0,5),DropDownWidth=600};grid.Controls.Add(television,0,3);
+            grid.Controls.Add(Theme.Label("Мониторы режима ПК",12,true),0,4);
+            monitors=new CheckedListBox{Dock=DockStyle.Fill,CheckOnClick=true,BackColor=Theme.Panel,ForeColor=Theme.Ink,BorderStyle=BorderStyle.None,Font=Theme.Font(10),IntegralHeight=false};
+            grid.Controls.Add(monitors,0,5);
+            var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0,10,0,0)};
+            var reload=Theme.Button("Обновить список");reload.Width=160;reload.Click+=(s,e)=>Reload();buttons.Controls.Add(reload);
+            save=Theme.Button("Сохранить привязку",true);save.Width=190;save.Click+=(s,e)=>{
+                if(Tv==null||Monitors.Count==0){MessageBox.Show(this,"Выберите ТВ и минимум один монитор ПК.","GameSwitch");return;}
+                DialogResult=DialogResult.OK;
+            };buttons.Controls.Add(save);
+            var cancel=Theme.Button("Отмена");cancel.Width=100;cancel.DialogResult=DialogResult.Cancel;buttons.Controls.Add(cancel);CancelButton=cancel;grid.Controls.Add(buttons,0,6);Controls.Add(grid);
+            television.SelectedIndexChanged+=(s,e)=>{if(!filling){RememberChecks();FillMonitors();}};
+            Shown+=(s,e)=>Reload();
+        }
+        void RememberChecks(){
+            foreach(ScreenTarget screen in monitors.Items)checkedIds.Remove(screen.Id);
+            foreach(ScreenTarget screen in monitors.CheckedItems)checkedIds.Add(screen.Id);
+        }
+        void FillMonitors(){
+            monitors.Items.Clear();foreach(var screen in screens)if(screen!=Tv)monitors.Items.Add(screen,checkedIds.Contains(screen.Id));
+        }
+        static DisplayProfile TryRebind(DisplayProfile old,List<ScreenTarget> detected){
+            try{Dictionary<string,string> ids;return old==null?null:Discovery.Rebind(old,detected,out ids);}catch{return null;}
+        }
+        void Reload(){
+            string chosen=Tv==null?null:Tv.Id;RememberChecks();
+            try{
+                var detected=Discovery.Detect();screens=detected;
+                filling=true;
+                try{
+                    television.Items.Clear();foreach(var s in screens)television.Items.Add(s);
+                    ScreenTarget preferred=screens.FirstOrDefault(x=>x.Id==chosen);
+                    if(!initialized){
+                        var linkedPc=TryRebind(oldPc,screens);
+                        var linkedTv=TryRebind(oldTv,screens);
+                        if(linkedTv!=null)preferred=screens.FirstOrDefault(x=>linkedTv.Targets.Contains(x.Id));
+                        if(preferred==null)preferred=Discovery.KnownTv(cfg,screens)??Discovery.SuggestTv(screens);
+                        if(linkedPc!=null)checkedIds=new HashSet<string>(linkedPc.Targets);
+                        else if(oldPc!=null)checkedIds=new HashSet<string>(oldPc.Targets);
+                        else if(preferred!=null)checkedIds=new HashSet<string>(screens.Where(x=>x!=preferred).Select(x=>x.Id));
+                    }
+                    if(preferred!=null)television.SelectedItem=preferred;
+                    FillMonitors();initialized=initialized||screens.Count>=2;
+                }finally{filling=false;}
+                info.Text=screens.Count<2?"Включите телевизор и нажмите «Обновить список».":"Найдено экранов: "+screens.Count+". Выберите ТВ и мониторы. Звук и хоткеи останутся прежними.";
+                save.Enabled=screens.Count>=2;
+            }catch(Exception ex){info.Text="Не удалось найти экраны: "+ex.Message;save.Enabled=false;}
+        }
+    }
+
     internal sealed class SetupDialog : Form {
         DarkCombo television,hp,ta;CheckedListBox monitors;CheckBox all;
         readonly List<ScreenTarget> screens;readonly List<AudioDevice> audio;readonly Config cfg;readonly string currentAudio;
@@ -120,4 +188,5 @@ namespace GameSwitch {
         }
     }
 }
+
 
