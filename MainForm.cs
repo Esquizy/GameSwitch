@@ -769,8 +769,9 @@ namespace GameSwitch {
         // Only a known PC layout may be made persistent; never persist TV or a partial inventory.
         async Task PrepareBootLayout(bool startupLaunch){
             if(busy||pc==null)return;
-            busy=true;UpdateButtons();DisplayProfile before=null;bool pending=false;
+            busy=true;UpdateButtons();DisplayProfile before=null;bool pending=false;Exception failure=null;
             try{
+              try{
                 var screens=await Task.Run(()=>Discovery.Detect());RefreshBindings(screens);
                 if(!ProfileAvailable(pc,screens)||pc.SharesTarget(tv)){Store.Log("Boot PC: unresolved or overlapping profile; skipped.");return;}
                 before=await Task.Run(()=>Displays.Capture());
@@ -791,10 +792,12 @@ namespace GameSwitch {
                     await Task.Run(()=>Displays.SaveActivePc(pcProfile,tvProfile));
                     if(!cfg.PcTrusted)SaveActualProfile(0,active);
                 }
-            }catch(Exception ex){
+              }catch(Exception ex){failure=ex;}
+              if(failure!=null){var ex=failure;
                 Store.Log("Boot PC: "+ex);
                 if(pending&&before!=null)try{await Task.Run(()=>Displays.Apply(before));File.Delete(Store.Pending);}catch(Exception rollback){Store.Log("Boot PC rollback: "+rollback);ShowWindow();}
                 Report("Приоритет ПК: "+ex.Message,true);
+              }
             }finally{busy=false;UpdateButtons();if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
         }
         bool ReadyForSwitch(bool emergency){
