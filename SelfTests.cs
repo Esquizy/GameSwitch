@@ -46,6 +46,26 @@ namespace GameSwitch {
                 host.Close();
             }
         }
+        static void TestTrayLaunch(bool openLater){
+            using(var host=new Form{ShowInTaskbar=false,Width=320,Height=180})
+            using(var timeout=new Timer{Interval=3000}){
+                bool initialized=false,wasHidden=false,opened=false,timedOut=false;
+                int visibleCount=0;
+                host.VisibleChanged+=(s,e)=>{if(host.Visible)visibleCount++;};
+                var handle=host.Handle;
+                host.BeginInvoke(new Action(()=>{
+                    initialized=true;wasHidden=!host.Visible&&visibleCount==0;
+                    if(openLater){host.Show();opened=host.Visible;host.Hide();}
+                    host.Close();
+                }));
+                timeout.Tick+=(s,e)=>{timedOut=true;timeout.Stop();Application.ExitThread();};
+                timeout.Start();
+                Program.RunWindow(host,true);
+                timeout.Stop();
+                Assert(!timedOut&&initialized&&wasHidden,"tray initializes without a visible window");
+                Assert(openLater?opened&&visibleCount==1:visibleCount==0,"tray permits explicit open, and exits while hidden");
+            }
+        }
         public static int Run(){
             try{
                 var a=Target(1,new[]{1,2});var b=Target(2,new[]{1});var p=Discovery.Profile(new List<ScreenTarget>{a,b},null);
@@ -123,6 +143,7 @@ namespace GameSwitch {
                 Assert(!Updates.TryReleaseVersion("v0.2.2-dev.1",false,out channelVersion)&&!Updates.TryReleaseVersion("garbage",true,out channelVersion),"wrong tag rejected");
                 TestDropDown();TestUpdateNavigation();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
+                TestTrayLaunch(false);TestTrayLaunch(true);
                 return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
         }

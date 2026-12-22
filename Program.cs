@@ -113,6 +113,19 @@ namespace GameSwitch {
     }
     internal static class Program {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        // Application.Run(Form) always makes its main form visible.
+        // A tray session owns its message loop without assigning MainForm.
+        internal static void RunWindow(Form window,bool hidden){
+            if(!hidden){Application.Run(window);return;}
+            using(var context=new ApplicationContext()){
+                bool stopping=false;
+                FormClosedEventHandler closed=(s,e)=>{if(!stopping){stopping=true;context.ExitThread();}};
+                EventHandler disposed=(s,e)=>{if(!stopping){stopping=true;context.ExitThread();}};
+                window.FormClosed+=closed;window.Disposed+=disposed;
+                try{Application.Run(context);}
+                finally{window.FormClosed-=closed;window.Disposed-=disposed;}
+            }
+        }
         [STAThread] static void Main(string[] args) {
             if(args.Length==1&&args[0]=="--self-test"){Environment.Exit(SelfTests.Run());return;}
             SetProcessDPIAware();
@@ -138,7 +151,7 @@ namespace GameSwitch {
             bool first;
             using (var mutex = new Mutex(true, "Local\\GameSwitch_V1", out first)) {
                 if (!first) { MessageBox.Show("GameSwitch уже работает. Откройте его через значок рядом с часами.", "GameSwitch"); return; }
-                try { bool boot=args.Length>0&&args[0]=="--startup";bool hidden=boot||(args.Length>0&&args[0]=="--tray");if(boot)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); Application.Run(new MainForm(hidden,boot)); }
+                try { bool boot=args.Length>0&&args[0]=="--startup";bool hidden=boot||(args.Length>0&&args[0]=="--tray");if(boot)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); using(var window=new MainForm(hidden,boot))RunWindow(window,hidden); }
                 catch (Exception ex) { Store.Log(ex.ToString()); MessageBox.Show(ex.ToString(), "GameSwitch: ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }

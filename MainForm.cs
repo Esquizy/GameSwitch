@@ -211,12 +211,12 @@ namespace GameSwitch {
             AutoScaleMode=AutoScaleMode.Font; Icon=Theme.MakeIcon();
             CreateLayout(); holiday=new HolidayPanel(this,()=>cfg.HolidayEffects); MakeTray();
             controllers=new ControllerInput(Handle);padTimer=new System.Windows.Forms.Timer{Interval=50};padTimer.Tick+=(s,e)=>PollPads();padTimer.Start();
-            Shown+=async (sender,e)=>{
+            // Initialize on the UI message loop, even if the form has never been shown.
+            Action initialize=async ()=>{
                 try {
                     string error=BindHotkeys(cfg.Keys);hotkeysReady=String.IsNullOrEmpty(error);
                     if(!hotkeysReady)Report(error,true);
                     if(File.Exists(Store.Pending)){
-                        ShowWindow();
                         Report("Обнаружено незавершённое переключение. Восстанавливаем дисплеи.");
                         busy=true; UpdateButtons();
                         try { var p=DisplayProfile.Load(Store.Pending);Dictionary<string,string> ids;var recovered=Discovery.Rebind(p,Discovery.Detect(),out ids);if(recovered==null)throw new InvalidOperationException("Экраны восстановления пока недоступны.");await Task.Run(()=>Displays.Apply(recovered));File.Delete(Store.Pending);Report("Предыдущая конфигурация восстановлена."); }
@@ -225,7 +225,9 @@ namespace GameSwitch {
                     }
                     if(cfg.PreferPcAtBoot&&!File.Exists(Store.Pending))await PrepareBootLayout(startupLaunch);
                     RefreshState();
-                    if(startHidden&&hotkeysReady&&!File.Exists(Store.Pending))Hide();
+                    // A normal tray launch must never show and then hide the form.
+                    // Only failures needing attention or an explicit user action can open it.
+                    if(startHidden){if(!hotkeysReady||File.Exists(Store.Pending))ShowWindow();}
                     else if(pc==null||tv==null)BeginInvoke(new Action(()=>QuickSetup()));
                 }catch(Exception ex){Report(ex.Message,true);}
             };
@@ -233,6 +235,7 @@ namespace GameSwitch {
             FormClosed+=(s,e)=>{if(holiday!=null)holiday.Dispose();refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
             Resize+=(s,e)=>{UpdateFramePadding();if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
             refresh=new System.Windows.Forms.Timer{Interval=3000};refresh.Tick+=(s,e)=>{if(!busy&&!testingController){if(Visible)RefreshState();else if(DateTime.UtcNow>=nextScreenScan){nextScreenScan=DateTime.UtcNow.AddSeconds(9);try{RefreshBindings(Discovery.Detect());}catch{}}}WatchGameWindows();if(cfg.AutoUpdate&&!busy&&!testingController&&!checkingUpdate&&DateTime.UtcNow>=nextUpdate){nextUpdate=DateTime.UtcNow.AddHours(1);CheckUpdates(false);}};refresh.Start();
+            BeginInvoke(initialize);
         }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e);int val=1;try{DwmSetWindowAttribute(Handle,20,ref val,4);}catch{} }
         protected override void WndProc(ref Message m) {
