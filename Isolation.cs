@@ -132,36 +132,67 @@ namespace GameSwitch {
             if(bridge!=null)bridge.Raw(handle,value);
         }
         void StopIsolation(){
-            if(bridge==null)return;var previous=bridge;bridge=null;
-            previous.Dispose();if(controllers!=null)controllers.ExcludedXInputIndex=-1;
+            if(bridge!=null){var previous=bridge;bridge=null;try{previous.Dispose();}catch(Exception ex){Store.Log("Bridge dispose: "+ex);}}
+            if(controllers!=null)controllers.ExcludedXInputIndex=-1;
+            if(IsolationSystem.Pending)try{IsolationSystem.Restore();}catch(Exception ex){Store.Log("Isolation restore failed: "+ex);if(!IsDisposed)Report("Не удалось восстановить геймпад. Повторите в настройках изоляции.",true);}
             Store.Log("DEV isolation stopped");
         }
         void MuteIsolation(bool value){if(bridge!=null)bridge.Mute(value);}
         void ShowIsolationSettings(){
             if(!VersionInfo.IsDev||busy||controllers==null)return;
-            using(var f=new Form{Text="GameSwitch · Изоляция DEV",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(650,520),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=Theme.Bg,ForeColor=Theme.Ink}){
+            using(var f=new Form{Text="GameSwitch · Изоляция DEV",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(650,445),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=Theme.Bg,ForeColor=Theme.Ink}){
                 var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(20),AutoScroll=true};f.Controls.Add(flow);
                 flow.Controls.Add(Theme.Label("Изоляция геймпада",18,true));
-                var desc=Theme.Label("Эксперимент: Steam получает ввод виртуального Xbox, пока быстрое меню закрыто. Нужны отдельно установленные ViGEmBus и HidHide. GameSwitch не меняет настройки драйверов.",10);desc.MaximumSize=new Size(590,0);flow.Controls.Add(desc);
-                var hint=Theme.Label("В HidHide добавьте текущий GameSwitch.exe в Applications, затем скройте ТОЛЬКО физический геймпад (не виртуальный), включите hiding и переподключите контроллер. Если программа закрыта или произошёл сбой, отключите hiding в HidHide вручную. Не скрывайте клавиатуру или мышь. Оставьте подключённым один геймпад.",10,false,Theme.Warn);hint.MaximumSize=new Size(590,0);flow.Controls.Add(hint);
-                var link=Theme.Button("Инструкция и драйверы");link.Width=210;link.Click+=(s,e)=>{try{Process.Start("https://github.com/Esquizy/GameSwitch/tree/dev#изоляция-геймпада-dev");}catch{}};flow.Controls.Add(link);
+                var desc=Theme.Label("Быстрое меню управляет режимами, не передавая нажатия в Steam. Все системные компоненты настраиваются здесь; обычные режимы работают и без них.",10);desc.MaximumSize=new Size(590,0);flow.Controls.Add(desc);
+                var hint=Theme.Label("DEV · Один подключённый геймпад. Первый запуск требует установки двух системных драйверов и перезагрузки. Вибрация и дополнительные функции PlayStation пока не передаются.",10,false,Theme.Warn);hint.MaximumSize=new Size(590,0);flow.Controls.Add(hint);
                 var status=Theme.Label("",10,true);status.MaximumSize=new Size(590,0);flow.Controls.Add(status);
-                var confirm=new CheckBox{Text="HidHide настроен; понимаю, как отключить скрытие",ForeColor=Theme.Ink,AutoSize=true};flow.Controls.Add(confirm);
-                var start=Theme.Button("Запустить изоляцию",true);start.Width=250;flow.Controls.Add(start);
-                var end=Theme.Button("Остановить изоляцию");end.Width=250;flow.Controls.Add(end);
+                var start=Theme.Button("Включить изоляцию",true);start.Width=260;flow.Controls.Add(start);
+                var end=Theme.Button("Выключить / восстановить");end.Width=260;flow.Controls.Add(end);
+                var remove=Theme.Button("Удалить установленные компоненты");remove.Width=325;flow.Controls.Add(remove);
                 var close=Theme.Button("Закрыть");close.Width=150;close.Click+=(s,e)=>f.Close();flow.Controls.Add(close);
-                Action refreshStatus=()=>{status.Text=bridge==null?"Выключено":bridge.Failure??"Виртуальный Xbox подключён · слот "+(bridge.VirtualSlot+1);start.Enabled=bridge==null&&confirm.Checked;end.Enabled=bridge!=null;};
-                confirm.CheckedChanged+=(s,e)=>refreshStatus();
-                start.Click+=(s,e)=>{
+                bool working=false,reboot=false;
+                Action refreshStatus=()=>{
+                    if(!working)status.Text=bridge!=null?bridge.Failure??"Изоляция включена":IsolationSystem.Pending?"Требуется восстановление":reboot?"Перезагрузите компьютер":IsolationSystem.DriversReady?"Изоляция выключена":"Компоненты ещё не установлены";
+                    start.Text=IsolationSystem.DriversReady?"Включить изоляцию":"Установить компоненты";
+                    start.Enabled=!working&&!reboot&&bridge==null&&!IsolationSystem.Pending;
+                    end.Enabled=!working&&(bridge!=null||IsolationSystem.Pending);
+                    remove.Enabled=!working&&!reboot&&bridge==null&&!IsolationSystem.Pending&&IsolationSystem.OwnDrivers;
+                    close.Enabled=!working;
+                };
+                f.FormClosing+=(s,e)=>{if(working)e.Cancel=true;};
+                start.Click+=async(s,e)=>{
+                    working=true;refreshStatus();
                     try{
+                        if(!IsolationSystem.DriversReady){
+                            if(MessageBox.Show(f,"Для изоляции GameSwitch установит два подписанных системных компонента: HidHide 1.5.230 и ViGEmBus 1.22.0 (проект больше не поддерживается). Потребуются права администратора и перезагрузка. Продолжить?","Установка компонентов",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                            status.Text="Загрузка и установка системных компонентов…";
+                            await System.Threading.Tasks.Task.Run(()=>IsolationSystem.Install());reboot=true;
+                            MessageBox.Show(f,"Перезагрузите компьютер, затем откройте GameSwitch и включите изоляцию. Настраивать сторонние программы не нужно.","GameSwitch");
+                            return;
+                        }
+                        status.Text="Поиск физического геймпада…";
+                        var candidate=await System.Threading.Tasks.Task.Run(()=>IsolationSystem.Detect());
+                        int before=PadBridge.SingleXInput();
+                        if(before<0&&(lastSony==IntPtr.Zero||(DateTime.UtcNow-lastSonyTime).TotalSeconds>=10))throw new InvalidOperationException("Нажмите кнопку на геймпаде и повторите.");
+                        if(MessageBox.Show(f,"Обнаружен: "+candidate.Name+"\n\nGameSwitch временно скроет этот контроллер от других приложений и создаст виртуальный. Продолжить?","Изоляция геймпада",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                        status.Text="Настройка изоляции…";await System.Threading.Tasks.Task.Run(()=>IsolationSystem.Begin(candidate));
+                        lastSony=IntPtr.Zero;
+                        if(MessageBox.Show(f,"Переподключите радиоприёмник или кабель геймпада (для Bluetooth — отключите и подключите геймпад). Нажмите любую кнопку на нём, затем нажмите OK мышью. Отмена вернёт обычное управление.","Переподключите геймпад",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK){StopIsolation();return;}
                         int physical=PadBridge.SingleXInput();IntPtr sony=IntPtr.Zero;
                         if(physical<0&&(DateTime.UtcNow-lastSonyTime).TotalSeconds<10)sony=lastSony;
+                        if(before>=0){if(physical<0)throw new InvalidOperationException("Физический XInput не обнаружен после переподключения.");status.Text="Проверка скрытия физического контроллера…";await System.Threading.Tasks.Task.Run(()=>IsolationSystem.VerifyXInputHidden());}
                         bridge=new PadBridge(physical,sony,lastSonyReport);controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
-                        Store.Log("DEV isolation enabled; virtual slot "+bridge.VirtualSlot+" physical "+physical);
-                    }catch(Exception ex){Store.Log("DEV isolation failed: "+ex);MessageBox.Show(f,ex.Message,"Изоляция DEV",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
-                    refreshStatus();
+                        Store.Log("DEV managed isolation enabled; virtual slot "+bridge.VirtualSlot+" physical "+physical);
+                    }catch(Exception ex){StopIsolation();Store.Log("DEV managed isolation failed: "+ex);MessageBox.Show(f,ex.Message,"Изоляция DEV",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+                    finally{working=false;refreshStatus();}
                 };
-                end.Click+=(s,e)=>{StopIsolation();refreshStatus();MessageBox.Show(f,"Если физический геймпад скрыт в HidHide, снимите скрытие перед обычной игрой.","Изоляция DEV");};
+                end.Click+=(s,e)=>{StopIsolation();refreshStatus();};
+                remove.Click+=async(s,e)=>{
+                    if(MessageBox.Show(f,"Удалить только системные компоненты, установленные GameSwitch? Другие приложения могут также использовать эти драйверы. Может понадобиться перезагрузка.","Удаление компонентов",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                    working=true;refreshStatus();status.Text="Удаление компонентов…";
+                    try{await System.Threading.Tasks.Task.Run(()=>IsolationSystem.RemoveInstalled());reboot=true;MessageBox.Show(f,"Удаление завершено. Перезагрузите компьютер.","GameSwitch");}catch(Exception ex){MessageBox.Show(f,ex.Message,"GameSwitch",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+                    finally{working=false;refreshStatus();}
+                };
                 using(var t=new System.Windows.Forms.Timer{Interval=500}){t.Tick+=(s,e)=>refreshStatus();refreshStatus();t.Start();f.ShowDialog(this);}
             }
         }

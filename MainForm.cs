@@ -532,6 +532,7 @@ namespace GameSwitch {
         void PollPads(){
             if(controllers==null||IsDisposed)return;
             try{
+                if(bridge!=null&&bridge.Failure!=null){string error=bridge.Failure;StopIsolation();Report("Изоляция отключена: "+error,true);}
                 controllers.Poll();if(testingController)return;
                 if(padStatus!=null&&settings.Visible)padStatus.Text=String.IsNullOrEmpty(controllers.LiveButtons)?(padLearn>=0?"Ожидаем комбинацию…":controllers.Status):controllers.LiveButtons;
                 if(padLearn>=0){

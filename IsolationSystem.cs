@@ -1,0 +1,197 @@
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Linq;
+using System.Collections.Generic;
+using System.Threading;
+using System.Net;
+using System.Security.Cryptography;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+using System.Windows.Forms;
+
+namespace GameSwitch {
+    public sealed class HideDevice {
+        public bool present {get;set;} public bool gamingDevice {get;set;}
+        public string deviceInstancePath {get;set;} public string baseContainerDeviceInstancePath {get;set;}
+        public string xusbDeviceInstancePath {get;set;} public string usage {get;set;}
+    }
+    public sealed class HideContainer {
+        public string friendlyName {get;set;} public HideDevice[] devices {get;set;}
+    }
+    internal sealed class HideCandidate {
+        public string Name; public string[] Ids;
+    }
+    public sealed class HideJournal {
+        public string Token {get;set;} public string App {get;set;} public bool AddApp {get;set;} public string[] Ids {get;set;}
+    }
+    internal static class IsolationSystem {
+        static readonly string Root=Store.Root;
+        static readonly string Journal=Path.Combine(Root,"isolation-recovery.json");
+        static string Cli {get{string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Nefarius Software Solutions","HidHide");string modern=Path.Combine(dir,"HidHideCLI.exe");return File.Exists(modern)?modern:Path.Combine(dir,"x64","HidHideCLI.exe");}}
+        public static bool Pending {get{return File.Exists(Journal);}}
+        static string Mark(string name){return Path.Combine(Root,"isolation-installed-"+name+".txt");}
+        static bool ServiceExists(string name){using(var k=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+name))return k!=null;}
+        public static bool DriversReady {get{return File.Exists(Cli)&&ServiceExists("HidHide")&&ServiceExists("ViGEmBus");}}
+        public static bool OwnDrivers {get{return File.Exists(Mark("HidHide"))||File.Exists(Mark("ViGEmBus"));}}
+        static string Quote(string s){if(String.IsNullOrEmpty(s)||s.IndexOfAny(new[]{'"','\r','\n','\0'})>=0||s.EndsWith("\\"))throw new InvalidOperationException("Некорректный путь компонента.");return "\""+s+"\"";}
+        static string Run(string args){
+            if(!File.Exists(Cli))throw new InvalidOperationException("Компонент изоляции не установлен.");
+            using(var p=new Process()){
+                p.StartInfo=new ProcessStartInfo(Cli,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+                p.Start();var output=p.StandardOutput.ReadToEndAsync();var error=p.StandardError.ReadToEndAsync();
+                if(!p.WaitForExit(15000)){try{p.Kill();}catch{}throw new TimeoutException("Компонент изоляции не ответил.");}
+                string err=error.Result.Trim(),result=output.Result.Trim();
+                if(p.ExitCode!=0||err.Length!=0)throw new InvalidOperationException("Компонент изоляции: "+err+" ("+p.ExitCode+")");
+                return result;
+            }
+        }
+        static string[] Entries(string text,string prefix){
+            if(String.IsNullOrWhiteSpace(text))return new string[0];
+            var result=new List<string>();
+            foreach(string l in text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)){
+                string line=l.Trim();
+                if(!line.StartsWith(prefix+" \"",StringComparison.Ordinal)||!line.EndsWith("\""))throw new InvalidOperationException("Неизвестный ответ компонента изоляции.");
+                result.Add(line.Substring(prefix.Length+2,line.Length-prefix.Length-3));
+            }return result.ToArray();
+        }
+        static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
+        static bool Contains(string[] items,string v){return items.Any(x=>Same(x,v));}
+        static bool DeviceId(string s,string prefix){return !String.IsNullOrWhiteSpace(s)&&s.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&s.IndexOfAny(new[]{'"','\r','\n','\0'})<0;}
+        static bool Virtual(string s){return !String.IsNullOrEmpty(s)&&(s.IndexOf("VIGEM",StringComparison.OrdinalIgnoreCase)>=0||s.IndexOf("ROOT\\",StringComparison.OrdinalIgnoreCase)==0||s.IndexOf("SWD\\",StringComparison.OrdinalIgnoreCase)==0);}
+        internal static HideCandidate Candidate(string json){
+            var groups=new JavaScriptSerializer().Deserialize<HideContainer[]>(json);
+            if(groups==null)throw new InvalidOperationException("Нет списка контроллеров.");
+            var rows=groups.Where(g=>g!=null&&g.devices!=null).SelectMany(g=>g.devices.Where(d=>d!=null&&d.present).Select(d=>new{Device=d,Name=g.friendlyName})).ToArray();
+            var pads=rows.Where(x=>x.Device.gamingDevice&&DeviceId(x.Device.deviceInstancePath,"HID\\")&&!Virtual(x.Device.deviceInstancePath)&&!Virtual(x.Device.baseContainerDeviceInstancePath)).ToArray();
+            var byBase=pads.GroupBy(x=>String.IsNullOrEmpty(x.Device.baseContainerDeviceInstancePath)?x.Device.deviceInstancePath:x.Device.baseContainerDeviceInstancePath,StringComparer.OrdinalIgnoreCase).ToArray();
+            if(byBase.Length!=1)throw new InvalidOperationException("Оставьте подключённым только один физический геймпад. Обнаружено: "+byBase.Length);
+            var selected=byBase[0];var ids=new List<string>();
+            foreach(var x in selected){
+                var d=x.Device;ids.Add(d.deviceInstancePath);
+                if(DeviceId(d.baseContainerDeviceInstancePath,"USB\\")){
+                    var other=rows.Where(r=>Same(r.Device.baseContainerDeviceInstancePath,d.baseContainerDeviceInstancePath)&&!r.Device.gamingDevice);
+                    // A shared keyboard/mouse or unknown non-game HID must never be blocked at USB parent level.
+                    if(other.Any())throw new InvalidOperationException("Геймпад использует общий USB-контейнер с другим HID-устройством. Безопасное скрытие невозможно.");
+                    ids.Add(d.baseContainerDeviceInstancePath);
+                }
+                if(DeviceId(d.xusbDeviceInstancePath,"USB\\")||DeviceId(d.xusbDeviceInstancePath,"HID\\"))ids.Add(d.xusbDeviceInstancePath);
+            }
+            return new HideCandidate{Name=selected.First().Name??"Геймпад",Ids=ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()};
+        }
+        public static HideCandidate Detect(){return Candidate(Run("--dev-all"));}
+        static string[] Hidden(){return Entries(Run("--dev-list"),"--dev-hide");}
+        static string[] Apps(){return Entries(Run("--app-list"),"--app-reg");}
+        static void Save(HideJournal j){Store.Atomic(Journal,f=>{var bytes=System.Text.Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(j));f.Write(bytes,0,bytes.Length);});}
+        static HideJournal Read(){
+            var j=new JavaScriptSerializer().Deserialize<HideJournal>(File.ReadAllText(Journal));
+            Guid guid;
+            if(j==null||!Guid.TryParseExact(j.Token,"N",out guid)||j.Ids==null||j.Ids.Length==0||j.Ids.Length>32||j.Ids.Any(x=>!DeviceId(x,"HID\\")&&!DeviceId(x,"USB\\"))||j.Ids.Any(Virtual)||String.IsNullOrEmpty(j.App)||!Path.IsPathRooted(j.App)||!j.App.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Недействительный журнал восстановления.");
+            return j;
+        }
+        static T Locked<T>(Func<T> action){
+            using(var m=new Mutex(false,@"Local\GameSwitch_Isolation_Config")){
+                bool acquired=false;try{try{acquired=m.WaitOne(30000);}catch(AbandonedMutexException){acquired=true;}if(!acquired)throw new TimeoutException("Восстановление уже выполняется.");return action();}finally{if(acquired)m.ReleaseMutex();}
+            }
+        }
+        public static void Begin(HideCandidate c){
+            Locked(()=>{
+                if(Pending)throw new InvalidOperationException("Сначала восстановите обычное управление.");
+                if(Run("--cloak-state")!="--cloak-off"||Run("--inv-state")!="--inv-off"||Hidden().Length!=0)throw new InvalidOperationException("Уже существует другая конфигурация изоляции. GameSwitch её не изменит.");
+                string app=Application.ExecutablePath;var apps=Apps();
+                if(apps.Any(x=>!Same(x,app)&&!Same(x,Cli)))throw new InvalidOperationException("Обнаружена конфигурация другого приложения. GameSwitch её не изменит.");
+                var now=Detect();if(!new HashSet<string>(c.Ids,StringComparer.OrdinalIgnoreCase).SetEquals(now.Ids))throw new InvalidOperationException("Подключённые устройства изменились. Повторите.");
+                var j=new HideJournal{Token=Guid.NewGuid().ToString("N"),App=app,AddApp=!Contains(apps,app),Ids=c.Ids};Save(j);
+                // The same executable acts as a watchdog; it is started before any hide operation.
+                using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\GameSwitch_Isolation_"+j.Token))
+                using(var parent=Process.GetCurrentProcess())
+                using(var child=Process.Start(new ProcessStartInfo(app,"--isolation-watch "+parent.Id+" "+parent.StartTime.ToUniversalTime().Ticks+" "+j.Token){UseShellExecute=false,CreateNoWindow=true})){
+                    if(child==null||!ready.WaitOne(5000)||child.HasExited)throw new InvalidOperationException("Не запущено аварийное восстановление.");
+                    string args=(j.AddApp?"--app-reg "+Quote(app)+" ":"")+String.Join(" ",j.Ids.Select(x=>"--dev-hide "+Quote(x)).ToArray())+" --cloak-on";
+                    Run(args);
+                    if(Run("--cloak-state")!="--cloak-on"||!j.Ids.All(x=>Contains(Hidden(),x))||!Contains(Apps(),app))throw new InvalidOperationException("Не удалось подтвердить изоляцию.");
+                }return true;
+            });
+        }
+        public static bool Restore(string token=null){
+            return Locked(()=>{
+                if(!Pending)return true;var j=Read();if(token!=null&&!Same(j.Token,token))return true;
+                var hidden=Hidden();var remaining=hidden.Where(x=>!Contains(j.Ids,x)).ToArray();
+                var args=new List<string>();
+                foreach(string id in j.Ids.Where(x=>Contains(hidden,x)))args.Add("--dev-unhide "+Quote(id));
+                if(remaining.Length==0)args.Add("--cloak-off");
+                if(j.AddApp&&Contains(Apps(),j.App))args.Add("--app-unreg "+Quote(j.App));
+                if(args.Count!=0)Run(String.Join(" ",args.ToArray()));
+                if(Hidden().Any(x=>Contains(j.Ids,x))||remaining.Length==0&&Run("--cloak-state")!="--cloak-off"||j.AddApp&&Contains(Apps(),j.App))throw new InvalidOperationException("Не удалось подтвердить восстановление.");
+                File.Delete(Journal);Store.Log("Isolation restored");return true;
+            });
+        }
+        public static void RecoverStartup(){if(Pending)try{Restore();}catch(Exception ex){Store.Log("Isolation recovery: "+ex);MessageBox.Show("Не удалось восстановить геймпад: "+ex.Message+"\nПовторите в настройках изоляции.","GameSwitch",MessageBoxButtons.OK,MessageBoxIcon.Warning);}}
+        public static void Watch(string[] args){
+            int pid;long ticks;Guid token;
+            if(args.Length!=4||!Int32.TryParse(args[1],out pid)||!Int64.TryParse(args[2],out ticks)||!Guid.TryParseExact(args[3],"N",out token))return;
+            try{
+                if(!Pending||!Same(Read().Token,args[3]))return;
+                try{using(var p=Process.GetProcessById(pid)){
+                    if(p.StartTime.ToUniversalTime().Ticks==ticks){using(var ready=EventWaitHandle.OpenExisting(@"Local\GameSwitch_Isolation_"+args[3]))ready.Set();p.WaitForExit();}
+                }}catch(ArgumentException){}
+                Restore(args[3]);
+            }catch(Exception ex){Store.Log("Isolation watchdog: "+ex);}
+        }
+        static int Setup(string name,string url,string expected){
+            Directory.CreateDirectory(Root);string work=Path.Combine(Root,"setup-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(work);
+            try{
+                string exe=Path.Combine(work,name+".exe");
+                using(var client=new WebClient()){ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;client.DownloadFile(url,exe);}
+                string hash;using(var file=File.OpenRead(exe))using(var sha=SHA256.Create())hash=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
+                if(!Same(hash,expected))throw new InvalidOperationException("Контрольная сумма "+name+" не совпала. Установка отменена.");
+                using(var p=Process.Start(new ProcessStartInfo(exe,"/exenoui /qn /norestart"){UseShellExecute=true,Verb="runas",WorkingDirectory=work})){
+                    if(p==null)throw new InvalidOperationException("Не удалось открыть установщик.");
+                    p.WaitForExit();int exit=p.ExitCode;
+                    if(exit!=0&&exit!=3010&&exit!=1641)throw new InvalidOperationException(name+": код установки "+exit);
+                    File.WriteAllText(Mark(name),"installed");return exit;
+                }
+            }finally{try{Directory.Delete(work,true);}catch{}}
+        }
+        public static void VerifyXInputHidden(){
+            Directory.CreateDirectory(Root);var dir=Path.Combine(Root,"probe-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+            try{
+                string exe=Path.Combine(dir,"GameSwitch-probe.exe");File.Copy(Application.ExecutablePath,exe);
+                using(var p=Process.Start(new ProcessStartInfo(exe,"--isolation-probe"){UseShellExecute=false,CreateNoWindow=true})){
+                    if(p==null)throw new InvalidOperationException("Не удалось проверить изоляцию.");
+                    if(!p.WaitForExit(10000)){try{p.Kill();}catch{}throw new TimeoutException("Проверка изоляции не ответила.");}
+                    if(p.ExitCode!=0)throw new InvalidOperationException("Физический XInput всё ещё виден обычным приложениям. Изоляция отменена.");
+                }
+            }finally{try{Directory.Delete(dir,true);}catch{}}
+        }
+        public static int Probe(){try{return PadBridge.SingleXInput()<0?0:1;}catch{return 2;}}
+        public static void Install(){
+            if(!ServiceExists("ViGEmBus"))Setup("ViGEmBus","https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe","89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A");
+            if(!ServiceExists("HidHide")&&!File.Exists(Cli))Setup("HidHide","https://github.com/nefarius/HidHide/releases/download/v1.5.230.0/HidHide_1.5.230_x64.exe","F4BBBCB82E6258641B887C74BC81C4C5F66E4AA811808DFC304347687B7605F6");
+        }
+        static string Product(string name,string version){
+            using(var root=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")){
+                if(root==null)return null;foreach(string key in root.GetSubKeyNames()){
+                    Guid id;if(!Guid.TryParse(key,out id))continue;
+                    using(var sub=root.OpenSubKey(key)){
+                        if(sub==null)continue;string title=sub.GetValue("DisplayName","") as string,pub=sub.GetValue("Publisher","") as string,ver=sub.GetValue("DisplayVersion","") as string;
+                        if(!String.IsNullOrEmpty(title)&&title.StartsWith(name,StringComparison.OrdinalIgnoreCase)&&!String.IsNullOrEmpty(pub)&&pub.IndexOf("Nefarius",StringComparison.OrdinalIgnoreCase)>=0&&ver!=null&&(ver==version||ver==version+".0")&&Convert.ToString(sub.GetValue("WindowsInstaller","0"))=="1")return id.ToString("B");
+                    }
+                }
+            }return null;
+        }
+        public static void RemoveInstalled(){
+            if(Pending)throw new InvalidOperationException("Сначала выключите изоляцию.");
+            if(File.Exists(Cli)&&(Hidden().Length!=0||Run("--cloak-state")!="--cloak-off"))throw new InvalidOperationException("Есть активная конфигурация другого приложения. Удаление отменено.");
+            foreach(var pair in new[]{new[]{"HidHide","HidHide","1.5.230"},new[]{"ViGEmBus","ViGEm Bus","1.22.0"}}){
+                if(!File.Exists(Mark(pair[0])))continue;
+                string product=Product(pair[1],pair[2]);if(product==null&&pair[0]=="ViGEmBus")product=Product("ViGEmBus",pair[2]);
+                if(product==null)throw new InvalidOperationException("Не удалось безопасно определить пакет "+pair[0]+". Не удалён.");
+                using(var p=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"msiexec.exe"),"/x "+product+" /qn /norestart"){UseShellExecute=true,Verb="runas"})){
+                    if(p==null)throw new InvalidOperationException("Не удалось открыть удаление.");
+                    p.WaitForExit();if(p.ExitCode!=0&&p.ExitCode!=3010&&p.ExitCode!=1641)throw new InvalidOperationException("Удаление: "+p.ExitCode);
+                }File.Delete(Mark(pair[0]));
+            }
+        }
+    }
+}
