@@ -152,6 +152,53 @@ namespace GameSwitch {
         string ProcessNameFor(IntPtr h){try{uint id;GetWindowThreadProcessId(h,out id);using(var p=Process.GetProcessById((int)id))return p.ProcessName;}catch{return "";}}
         bool SteamWindow(IntPtr h){var n=ProcessNameFor(h);return n.Equals("steam",StringComparison.OrdinalIgnoreCase)||n.Equals("steamwebhelper",StringComparison.OrdinalIgnoreCase);}
         IntPtr FindSteam(){IntPtr found=IntPtr.Zero;EnumWindows((h,l)=>{if((IsWindowVisible(h)||IsIconic(h))&&SteamWindow(h)&&WindowTitle(h).Equals("Steam",StringComparison.OrdinalIgnoreCase)){found=h;return false;}return true;},IntPtr.Zero);return found;}
+        internal static bool IsBigPictureTitle(string title){return !String.IsNullOrEmpty(title)&&title.IndexOf("Big Picture",StringComparison.OrdinalIgnoreCase)>=0;}
+        IntPtr FindBigPicture(){
+            IntPtr found=IntPtr.Zero;
+            EnumWindows((h,l)=>{if((IsWindowVisible(h)||IsIconic(h))&&SteamWindow(h)&&IsBigPictureTitle(WindowTitle(h))){found=h;return false;}return true;},IntPtr.Zero);
+            return found;
+        }
+        // Steam policy belongs to the selected mode, not the overlay or input source.
+        internal static int SteamModeCommand(int mode,bool emergency,bool enabled,bool running,bool wasTv,bool tracked,bool observed){
+            if(mode==0&&running&&(emergency||observed||tracked||wasTv))return -1;
+            if(mode==3&&running&&enabled&&(wasTv||tracked||observed))return -1;
+            if((mode==1||mode==2)&&enabled&&!emergency&&!observed&&(!wasTv||!tracked||!running))return 1;
+            return 0;
+        }
+        async Task<string> ApplySteamMode(int mode,bool emergency,bool wasTv,bool observedBefore){
+            bool running=Process.GetProcessesByName("steam").Length>0;
+            bool observed=FindBigPicture()!=IntPtr.Zero;
+            int command=SteamModeCommand(mode,emergency,cfg.Steam,running,wasTv,session,observed||((mode==0||mode==3)&&observedBefore));
+            Store.Log("Steam mode="+mode+" emergency="+emergency+" running="+running+" observed="+observed+" before="+observedBefore+" tracked="+session+" command="+command);
+            if(command==0)return null;
+            if(command>0){
+                Report("Запуск Steam…");await Task.Delay(cfg.Delay*1000);
+                if(emergencyQueued)return null;
+                if(FindBigPicture()!=IntPtr.Zero){session=true;return null;}
+                string error=TrySteam(true);if(error!=null)return error;
+                session=true;return null;
+            }
+            Report("Выход из Steam Big Picture…");
+            string closeError=TrySteam(false);
+            if(closeError!=null)return closeError;
+            // Wait for the Big Picture window to disappear; a successful URI launch alone is not confirmation.
+            for(int i=0;i<16;i++){
+                await Task.Delay(250);
+                if(emergencyQueued&&!emergency)return null;
+                if(i==7&&FindBigPicture()!=IntPtr.Zero){closeError=TrySteam(false);if(closeError!=null)return closeError;}
+                if(FindBigPicture()==IntPtr.Zero&&FindSteam()!=IntPtr.Zero){
+                    await Task.Delay(350);
+                    if(FindBigPicture()==IntPtr.Zero&&FindSteam()!=IntPtr.Zero)break;
+                }
+            }
+            if(FindBigPicture()!=IntPtr.Zero){Store.Log("Steam: Big Picture still present after close.");return "Steam: не удалось подтвердить выход из Big Picture.";}
+            session=false;
+            if(mode==0&&FindSteam()==IntPtr.Zero&&Process.GetProcessesByName("steam").Length>0){try{Launch("steam://open/main");Store.Log("Steam protocol: open/main");}catch(Exception ex){Store.Log("Steam open/main: "+ex.Message);}}
+            Report("Восстановление обычного окна Steam…");
+            bool restored=await RestoreSteamWindow(mode==0);
+            if(mode==0&&!restored)return "Steam: обычное окно не найдено или не удалось восстановить.";
+            return null;
+        }
         void CaptureSteamWindow(){try{var h=FindSteam();if(h==IntPtr.Zero){steamPlacement=null;return;}var p=new WindowPlacement{Length=Marshal.SizeOf(typeof(WindowPlacement))};steamPlacement=GetWindowPlacement(h,ref p)?(WindowPlacement?)p:null;}catch{steamPlacement=null;}}
         internal static Rectangle SteamNormalBounds(Rectangle area,Size saved){
             // Preserve a reasonable previous size, not the maximized/full-screen state.
@@ -160,13 +207,14 @@ namespace GameSwitch {
             int h=Math.Min(maxH,saved.Height>=240?saved.Height:Math.Max(1,area.Height*3/4));
             return new Rectangle(area.Left+(area.Width-w)/2,area.Top+(area.Height-h)/2,w,h);
         }
-        async Task RestoreSteamWindow(bool normalOnPc){
+        async Task<bool> RestoreSteamWindow(bool normalOnPc){
             var saved=steamPlacement;steamPlacement=null;
-            if(!saved.HasValue&&!normalOnPc)return;
+            if(!saved.HasValue&&!normalOnPc)return true;
             await Task.Delay(800);
             for(int i=0;i<18;i++){
-                if(emergencyQueued)return;
+                if(emergencyQueued)return false;
                 await Task.Delay(350);
+                if(FindBigPicture()!=IntPtr.Zero)continue;
                 var h=FindSteam();if(h==IntPtr.Zero)continue;
                 var area=Screen.PrimaryScreen.WorkingArea;
                 if(normalOnPc){
@@ -177,16 +225,16 @@ namespace GameSwitch {
                     // coordinates for SetWindowPos instead of WINDOWPLACEMENT workspace coordinates.
                     ShowWindowAsync(h,1);
                     await Task.Delay(250);
-                    if(emergencyQueued)return;
+                    if(emergencyQueued)return false;
                     if(FindSteam()!=h)continue;
                     bool requested=SetWindowPos(h,new IntPtr(-2),target.X,target.Y,target.Width,target.Height,0x4010|0x0200);
                     await Task.Delay(300);
-                    if(emergencyQueued)return;
+                    if(emergencyQueued)return false;
                     NativeRect actual;
                     if(requested&&FindSteam()==h&&!IsZoomed(h)&&!IsIconic(h)&&GetWindowRect(h,out actual)){
                         var bounds=Rectangle.FromLTRB(actual.Left,actual.Top,actual.Right,actual.Bottom);
                         if(area.Contains(bounds)&&bounds.Width>0&&bounds.Height>0&&bounds.Width<area.Width&&bounds.Height<area.Height){
-                            Store.Log("Steam desktop restored to normal window: "+bounds);return;
+                            Store.Log("Steam desktop restored to normal window: "+bounds);return FindBigPicture()==IntPtr.Zero;
                         }
                     }
                     // Steam may still be recreating its desktop window after Big Picture.
@@ -194,9 +242,9 @@ namespace GameSwitch {
                 }
                 var p=saved.Value;var rect=p.Normal;var original=new Rectangle(rect.Left,rect.Top,Math.Max(100,rect.Right-rect.Left),Math.Max(100,rect.Bottom-rect.Top));
                 if(!Screen.AllScreens.Any(screen=>screen.WorkingArea.IntersectsWith(original))){int w=Math.Min(original.Width,area.Width),height=Math.Min(original.Height,area.Height);p.Normal=new NativeRect{Left=area.Left+10,Top=area.Top+10,Right=area.Left+10+w,Bottom=area.Top+10+height};}
-                SetWindowPlacement(h,ref p);Store.Log("Steam window placement restored.");return;
+                bool restored=SetWindowPlacement(h,ref p);Store.Log("Steam window placement restored="+restored);return restored;
             }
-            if(normalOnPc)Store.Log("Steam desktop normal window could not be verified.");
+            if(normalOnPc)Store.Log("Steam desktop normal window could not be verified.");return false;
         }
         readonly HashSet<IntPtr> knownGameWindows=new HashSet<IntPtr>();bool gameWatch;
         IntPtr retryGame=IntPtr.Zero;DateTime retryUntil;

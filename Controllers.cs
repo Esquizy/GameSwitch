@@ -8,11 +8,13 @@ using System.Text.RegularExpressions;
 
 namespace GameSwitch {
     internal sealed class MenuInputGate {
-        bool ready;int pending;
-        public void Reset(){ready=false;pending=0;}
-        public int Update(bool neutral,int edge){
-            if(!ready){if(neutral)ready=true;return 0;}
-            if(pending!=0){if(!neutral)return 0;int result=pending;pending=0;return result;}
+        ulong openingMask;bool ready;int previous,pending;
+        public void Reset(ulong mask,int nav){openingMask=mask;previous=nav;pending=0;ready=mask==0&&nav==0;}
+        public int Update(ulong mask,int nav){
+            int edge=previous!=nav?nav:0;previous=nav;
+            // Only the opening chord must be released, not every unrelated button.
+            if(!ready){if((mask&openingMask)==0&&nav==0)ready=true;return 0;}
+            if(pending!=0){if(nav==pending)return 0;int result=pending;pending=0;return result;}
             if(edge==3||edge==4){pending=edge;return 0;}
             return edge;
         }
@@ -55,12 +57,13 @@ namespace GameSwitch {
         [DllImport("hid.dll")] static extern int HidP_GetUsageValue(int type,ushort page,ushort collection,ushort usage,out uint value,IntPtr preparsed,byte[] report,uint reportLength);
         sealed class State {
             public string Device, Name;public ulong Mask;public DateTime Since,Last,PressedAt;
-            public bool Armed,Fired;public int Nav,PreviousNav;public readonly MenuInputGate MenuGate=new MenuInputGate();
+            public bool Armed,Fired;public int Nav;public readonly MenuInputGate MenuGate=new MenuInputGate();
         }
         sealed class HidDevice {
             public IntPtr Preparsed;public string Device,Name;
         }
         readonly Dictionary<string,State> states=new Dictionary<string,State>();
+        readonly Queue<int> menuEvents=new Queue<int>();bool menuActive;
         readonly Dictionary<IntPtr,HidDevice> hids=new Dictionary<IntPtr,HidDevice>();
         bool xinput=true;
         public bool Testing {get;set;}
@@ -82,13 +85,14 @@ namespace GameSwitch {
         void Set(string key,string device,string name,ulong mask,int nav=0){
             Trace(key+" "+device,"mask=0x"+mask.ToString("X")+" "+DescribeBinding(device,mask,name));
             State s;
-            if(!states.TryGetValue(key,out s)){s=new State{Device=device,Name=name,Since=DateTime.UtcNow,Armed=mask==0};states.Add(key,s);}
+            if(!states.TryGetValue(key,out s)){s=new State{Device=device,Name=name,Since=DateTime.UtcNow,Armed=mask==0};states.Add(key,s);s.MenuGate.Reset(mask,nav);}
             if(s.Mask!=mask){
                 if(Testing&&s.Mask==0&&PadRemap.Single(mask))LastTestButton=new PadBinding{Device=device,Mask=mask.ToString("X",CultureInfo.InvariantCulture),Label=DescribeBinding(device,mask,name)};
                 s.Mask=mask;s.Since=DateTime.UtcNow;
             }
             if(mask==0){s.Armed=true;s.Fired=false;}
             s.Last=DateTime.UtcNow;s.Nav=nav;
+            if(menuActive&&MenuDevice(device)){int action=s.MenuGate.Update(mask,nav);if(action!=0&&menuEvents.Count<32)menuEvents.Enqueue(action);}
         }
         public void Remove(IntPtr h){
             HidDevice d;if(hids.TryGetValue(h,out d)){if(d.Preparsed!=IntPtr.Zero)Marshal.FreeHGlobal(d.Preparsed);hids.Remove(h);}
@@ -140,7 +144,7 @@ namespace GameSwitch {
         public void Poll(){
             if(xinput)try{
                 for(uint i=0;i<4;i++){XState x;string key="x"+i;
-                    if(XInputGetState(i,out x)==0){ulong mask=(ulong)x.Buttons;if(x.LT>180)mask|=1UL<<16;if(x.RT>180)mask|=1UL<<17;int nav=(mask&1)!=0?1:(mask&2)!=0?2:(mask&0x1000)!=0?3:(mask&0x2000)!=0?4:0;Set(key,"XINPUT","Xbox / XInput",mask,nav);}
+                    if(XInputGetState(i,out x)==0){ulong mask=(ulong)x.Buttons;if(x.LT>180)mask|=1UL<<16;if(x.RT>180)mask|=1UL<<17;int nav=(mask&0x1000)!=0?3:(mask&0x2000)!=0?4:(mask&1)!=0?1:(mask&2)!=0?2:0;Set(key,"XINPUT","Xbox / XInput",mask,nav);}
                     else states.Remove(key);
                 }
             }catch(DllNotFoundException){xinput=false;}catch(EntryPointNotFoundException){xinput=false;}
@@ -188,17 +192,9 @@ namespace GameSwitch {
         }
         public string LiveButtons {get{return String.Join(" · ",states.Values.Where(x=>x.Mask!=0).Select(x=>DescribeBinding(x.Device,x.Mask,x.Name)).Distinct().ToArray());}}
         internal static bool MenuDevice(string device){return device=="XINPUT"||(!String.IsNullOrEmpty(device)&&device.StartsWith("HID:054C:",StringComparison.OrdinalIgnoreCase));}
-        public bool MenuNeutral {get{return states.Values.Where(s=>MenuDevice(s.Device)).All(s=>s.Mask==0&&s.Nav==0);}}
-        public void ResetMenu(){foreach(var s in states.Values){s.MenuGate.Reset();s.PreviousNav=s.Nav;}}
-        public int MenuAction(){
-            int action=0;
-            foreach(var s in states.Values.Where(s=>MenuDevice(s.Device))){
-                int edge=s.PreviousNav==0&&s.Nav!=0?s.Nav:0;s.PreviousNav=s.Nav;
-                int next=s.MenuGate.Update(s.Mask==0&&s.Nav==0,edge);
-                if(next!=0&&(action==0||next>=3))action=next;
-            }
-            return action;
-        }
+        public void ResetMenu(){menuEvents.Clear();menuActive=true;foreach(var s in states.Values)s.MenuGate.Reset(s.Mask,s.Nav);}
+        public void StopMenu(){menuActive=false;menuEvents.Clear();}
+        public int MenuAction(){return menuActive&&menuEvents.Count>0?menuEvents.Dequeue():0;}
         public void Reset(){foreach(var s in states.Values){s.Armed=s.Mask==0;s.Fired=false;}}
         public PadBinding Learn(int holdMs){
             var now=DateTime.UtcNow;

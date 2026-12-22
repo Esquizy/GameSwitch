@@ -783,14 +783,14 @@ namespace GameSwitch {
               }
             }finally{busy=false;UpdateButtons();if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
         }
-        bool ReadyForSwitch(bool emergency){
-            if(busy||menuTransition)return false;
+        bool ReadyForSwitch(int mode,bool emergency){
+            if(busy||menuTransition){Store.Log("Mode "+mode+" rejected: busy="+busy+" menuTransition="+menuTransition);Report("Дождитесь завершения переключения.",true);return false;}
             if(pc==null){Report("Сначала настройте экраны.",true);ShowWindow();if(!emergency)QuickSetup();else ShowPage(true);return false;}
-            if(!emergency&&tv==null){Report("Сначала настройте экраны.",true);ShowWindow();QuickSetup();return false;}
+            if(!emergency&&mode!=0&&tv==null){Report("Сначала настройте экраны.",true);ShowWindow();QuickSetup();return false;}
             return true;
         }
         async void RunMode(int mode,bool emergency,CustomScreenProfile custom=null){
-            if(!ReadyForSwitch(emergency))return;
+            if(!ReadyForSwitch(mode,emergency))return;
             try{RefreshBindings(Discovery.Detect());}catch(Exception ex){Report("Не удалось обновить экраны: "+ex.Message,true);return;}
             if(custom==null&&mode==3&&combined==null){ShowWindow();if(!ConfigureCombined())return;}
             busy=true;UpdateButtons();var switchWatch=System.Diagnostics.Stopwatch.StartNew();Store.Log("Mode start: "+mode+" emergency="+emergency+(custom==null?"":" custom="+custom.Name));
@@ -802,7 +802,7 @@ namespace GameSwitch {
                 var target=custom==null?ProfileFor(mode):custom.Snapshot();
                 if(!ProfileAvailable(target,Discovery.Detect()))throw new InvalidOperationException("Сохранённые экраны пока не найдены однозначно. Включите нужные дисплеи и повторите. Профиль не удалён.");
                 before=await Task.Run(()=>Displays.Capture());try{beforeAudio=Audio.Default().Id;}catch{}
-                bool wasTv=before.SameTargets(tv);
+                bool wasTv=before.SameTargets(tv);bool bigPictureBefore=FindBigPicture()!=IntPtr.Zero;
                 if((mode==1||mode==2)&&!wasTv&&cfg.Steam)CaptureSteamWindow();
                 bool same=custom==null&&before.SameDesktop(target)&&!emergency;
                 bool television=custom==null&&mode!=0&&tv!=null;
@@ -864,13 +864,9 @@ namespace GameSwitch {
                         else warnings.Add("Микрофон: нет уверенного выбора, текущий оставлен.");
                     }
                 }catch(Exception micError){Store.Log(micError.ToString());warnings.Add("Микрофон: "+micError.Message);}
-                if(custom==null&&cfg.Steam&&!emergency){
-                    if((mode==0||mode==3)&&(session||wasTv)){
-                        if(Process.GetProcessesByName("steam").Length>0){string err=TrySteam(false);if(err!=null)warnings.Add(err);}
-                        session=false;await RestoreSteamWindow(mode==0);
-                    }else if((mode==1||mode==2)&&(!wasTv||!session)){
-                        Report("Запуск Steam…");await Task.Delay(cfg.Delay*1000);if(emergencyQueued)throw new OperationCanceledException("Аварийный возврат");string err=TrySteam(true);if(err!=null)warnings.Add(err);else session=true;
-                    }
+                if(custom==null){
+                    try{var steamWarning=await ApplySteamMode(mode,emergency,wasTv,bigPictureBefore);if(steamWarning!=null)warnings.Add(steamWarning);}
+                    catch(Exception steamError){Store.Log("Steam mode: "+steamError);warnings.Add("Steam: "+steamError.Message);}
                 }
                 if(mode==1||mode==2){cfg.LastTvMode=mode;Store.Save(cfg);}
                 if(warnings.Count>0)Report("Дисплеи готовы. "+String.Join(" | ",warnings),true);

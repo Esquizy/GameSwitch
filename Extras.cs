@@ -224,35 +224,11 @@ namespace GameSwitch {
             if(menuTransition||(quickMenu!=null&&!quickMenu.IsDisposed)){emergencyQueued=true;if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();return;}
             if(busy)emergencyQueued=true;else BeginInvoke(new Action(()=>RunMode(0,true)));
         }
-        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
-        // Explicit menu invocation only. A single Alt tap may unlock foreground activation
-        // when Windows rejects it; never minimize, suspend, or restart Steam.
         async Task FocusQuickMenu(QuickMenu popup,IntPtr original){
             if(popup.IsDisposed)return;
             popup.Activate();popup.BringToFront();SetForegroundWindow(popup.Handle);
             await Task.Delay(150);
-            if(popup.IsDisposed)return;
-            if(GetForegroundWindow()!=popup.Handle&&GetForegroundWindow()==original&&SteamWindow(original)){
-                // Do not synthesize Alt if any modifier is currently held.
-                if(new[]{0x10,0x11,0x12,0x5B,0x5C}.All(k=>(GetAsyncKeyState(k)&0x8000)==0)){
-                    try{PadRemap.SendKey((int)Keys.Menu);}catch(Exception ex){Store.Log("Quick menu activation: "+ex.Message);}
-                    if(!popup.IsDisposed){popup.Activate();SetForegroundWindow(popup.Handle);}
-                }
-            }
-            if(popup.IsDisposed)return;
-            bool focused=GetForegroundWindow()==popup.Handle;
-            Store.Log("Quick menu foreground="+focused+" previous="+ProcessNameFor(original)+" current="+ProcessNameFor(GetForegroundWindow()));
-            if(!focused)Store.Log("Quick menu: foreground refused; controller navigation remains available.");
-        }
-        async Task<bool> WaitMenuRelease(){
-            // Require a stable neutral state, including the opening chord and D-pad.
-            int neutral=0;
-            for(int i=0;i<60;i++){
-                await Task.Delay(50);
-                if(controllers==null||controllers.MenuNeutral){if(++neutral>=3)return true;}else neutral=0;
-                if(emergencyQueued)return false;
-            }
-            return false;
+            if(!popup.IsDisposed)Store.Log("Quick menu foreground="+(GetForegroundWindow()==popup.Handle)+" previous="+ProcessNameFor(original)+" current="+ProcessNameFor(GetForegroundWindow()));
         }
         async Task OpenManagedMenu(string[] names,Action<int> selected,string heading="Быстрое меню"){
             if(busy||menuTransition||IsDisposed)return;
@@ -267,21 +243,24 @@ namespace GameSwitch {
                     popup.Location=new Point(area.Left+(area.Width-popup.Width)/2,area.Top+(area.Height-popup.Height)/2);
                 }
                 if(controllers!=null)controllers.ResetMenu();
-                popup.FormClosed+=async (sender,args)=>{
-                    quickMenu=null;menuTransition=true;if(controllers!=null)controllers.Reset();
-                    bool released=false;
-                    try{released=await WaitMenuRelease();}catch(Exception ex){Store.Log("Quick menu release: "+ex);}
-                    menuTransition=false;
-                    if(IsDisposed)return;
-                    if(emergencyQueued){emergencyQueued=false;RunMode(0,true);return;}
-                    if(!released){Report("Отпустите кнопки геймпада. Действие отменено.",true);return;}
-                    if(controllers!=null)controllers.Reset();
-                    if(choice<0)return;
-                    try{selected(choice);}catch(Exception ex){Store.Log("Quick menu action: "+ex);Report(ex.Message,true);}
+                popup.FormClosed+=(sender,args)=>{
+                    quickMenu=null;menuTransition=true;
+                    if(controllers!=null){controllers.StopMenu();controllers.Reset();}
+                    Store.Log("Quick menu closed: choice="+choice+" emergency="+emergencyQueued);
+                    if(IsDisposed){menuTransition=false;return;}
+                    // Controller confirmation already arrived on button release.
+                    // Dispatch once after FormClosed, without a second global neutral-state veto.
+                    BeginInvoke(new Action(()=>{
+                        menuTransition=false;if(IsDisposed)return;
+                        if(emergencyQueued){emergencyQueued=false;RunMode(0,true);return;}
+                        if(choice<0)return;
+                        try{Store.Log("Quick menu dispatch: "+names[choice]);selected(choice);}
+                        catch(Exception ex){Store.Log("Quick menu action: "+ex);Report(ex.Message,true);}
+                    }));
                 };
                 menuTransition=false;popup.Show();
                 await FocusQuickMenu(popup,original);
-            }catch(Exception ex){menuTransition=false;Store.Log("Quick menu: "+ex);Report("Не удалось открыть быстрое меню: "+ex.Message,true);if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
+            }catch(Exception ex){menuTransition=false;if(controllers!=null)controllers.StopMenu();Store.Log("Quick menu: "+ex);Report("Не удалось открыть быстрое меню: "+ex.Message,true);if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
         }
         async void ShowQuickMenu(){
             if(busy||menuTransition)return;if(quickMenu!=null&&!quickMenu.IsDisposed){quickMenu.Close();return;}
