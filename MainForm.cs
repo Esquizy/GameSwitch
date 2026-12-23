@@ -289,6 +289,26 @@ namespace GameSwitch {
             root.Controls.Add(foot,0,3);UpdateUpdateUi();
         }
         Button rebindScreensButton;TableLayoutPanel modeGrid;Control[] modeHolders;FlowLayoutPanel optionalModes; int modeColumns,modeCount;
+        internal const string FeedbackUrl="https://docs.google.com/forms/d/e/1FAIpQLSfc-qn8bwhqkll1W3gIBy0a3KLaHVZUi-aNoHkgpaZM3KuCKQ/viewform";
+        internal static TableLayoutPanel BuildHomeHeader(Control state,Button refresh,Action openFeedback){
+            var header=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=new Padding(0)};
+            var feedback=Theme.Button("Обратная связь");
+            feedback.Name="FeedbackButton";feedback.AccessibleName="Обратная связь";
+            feedback.BackColor=Color.FromArgb(174,49,61);feedback.ForeColor=Color.White;
+            feedback.FlatAppearance.BorderColor=Color.FromArgb(217,85,96);
+            feedback.FlatAppearance.MouseOverBackColor=Color.FromArgb(195,63,75);
+            feedback.Click+=(s,e)=>openFeedback();
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,200));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,176));
+            foreach(var b in new[]{refresh,feedback}){b.Dock=DockStyle.Top;b.Height=36;b.Margin=new Padding(4,4,4,0);}
+            header.Controls.Add(state,0,0);header.Controls.Add(refresh,1,0);header.Controls.Add(feedback,2,0);
+            return header;
+        }
+        void OpenFeedback(){
+            try{Launch(FeedbackUrl);}
+            catch(Exception ex){Report("Не удалось открыть форму обратной связи: "+ex.Message,true);}
+        }
         void BuildHome(){
             home=new Panel{Dock=DockStyle.Fill,BackColor=Theme.Bg};
             var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0)};
@@ -297,10 +317,8 @@ namespace GameSwitch {
             table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var state=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0)};
             current=Theme.Label("Текущая конфигурация",17,true);sub=Theme.Label("Проверка устройств…",10,false,Theme.Sub);state.Controls.Add(current);sub.AutoSize=false;sub.Height=24;sub.AutoEllipsis=true;state.Controls.Add(sub);state.Resize+=(s,e)=>sub.Width=Math.Max(100,state.ClientSize.Width);
-            var stateHeader=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
-            stateHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));stateHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,200));
-            rebindScreensButton=Theme.Button("Обновить экраны");rebindScreensButton.Dock=DockStyle.Top;rebindScreensButton.Height=36;rebindScreensButton.Margin=new Padding(4,4,4,0);rebindScreensButton.Click+=(s,e)=>RefreshScreens();
-            stateHeader.Controls.Add(state,0,0);stateHeader.Controls.Add(rebindScreensButton,1,0);table.Controls.Add(stateHeader,0,0);
+            rebindScreensButton=Theme.Button("Обновить экраны");rebindScreensButton.Click+=(s,e)=>RefreshScreens();
+            table.Controls.Add(BuildHomeHeader(state,rebindScreensButton,()=>OpenFeedback()),0,0);
             modeGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=new Padding(0)};
             cardTips=new ToolTip{AutoPopDelay=12000,InitialDelay=450,ReshowDelay=150};
             cards=new[]{new ModeCard("Режим ПК","Мониторы и наушники","pc"),new ModeCard("ТВ + наушники","Телевизор и гарнитура","tv"),new ModeCard("ТВ + динамики","Телевизор и HDMI-звук","tv"),new ModeCard("ПК + ТВ","Расширенный рабочий стол","pc"),new ModeCard("Быстрое переключение","ПК ↔ последний ТВ-режим","switch")};
