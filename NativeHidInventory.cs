@@ -158,7 +158,7 @@ namespace GameSwitch {
                         string name=Property(set,ref dev,12).FirstOrDefault()??Property(set,ref dev,0).FirstOrDefault()??id;
                         rows.Add(new HideContainer{friendlyName=name,devices=new[]{new HideDevice{
                             present=true,gamingDevice=game&&baseId!=null,deviceInstancePath=id,
-                            baseContainerDeviceInstancePath=baseId,nativeContainerId=container,symbolicLink=link}}});
+                            baseContainerDeviceInstancePath=baseId,nativeContainerId=container,nativeAncestors=chain,symbolicLink=link}}});
                     }finally{Marshal.FreeHGlobal(detail);}
                 }
             }finally{SetupDiDestroyDeviceInfoList(set);}

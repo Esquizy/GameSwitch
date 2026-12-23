@@ -100,6 +100,21 @@ namespace GameSwitch {
                 Assert(candidate.Ids.Length==2,"HID and USB matching container");
                 var shared=new[]{new HideContainer{friendlyName="Test shared",devices=new[]{onePad[0].devices[0],new HideDevice{present=true,gamingDevice=false,deviceInstancePath=@"HID\VID_1234&PID_5678\2",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\1",usage="Keyboard"}}}};
                 bool refused=false;try{IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(shared));}catch(InvalidOperationException){refused=true;}Assert(refused,"shared keyboard container is rejected");
+                // Real composite Vader topology from DEV.7: game function and sibling control HID.
+                var vRoot=@"USB\VID_37D7&PID_2401\FLYDIGI_VADER_5_PRO";
+                var vMi=@"USB\VID_37D7&PID_2401&MI_00\A";
+                var vIg=@"USB\VID_37D7&PID_2401&IG_00\B";
+                var vHid=@"HID\VID_37D7&PID_2401&IG_00\C";
+                var otherHid=@"HID\VID_37D7&PID_2401&MI_01\D";
+                var otherMi=@"USB\VID_37D7&PID_2401&MI_01\E";
+                var gameFunction=new HideDevice{present=true,gamingDevice=true,deviceInstancePath=vHid,baseContainerDeviceInstancePath=vRoot,nativeAncestors=new[]{vHid,vIg,vMi,vRoot},nativeXusbPaths=new[]{vMi}};
+                var sibling=new HideDevice{present=true,gamingDevice=false,deviceInstancePath=otherHid,baseContainerDeviceInstancePath=vRoot,nativeAncestors=new[]{otherHid,otherMi,vRoot}};
+                var composite=new[]{new HideContainer{devices=new[]{gameFunction,sibling}}};
+                var safeIds=IsolationSystem.SelectCandidate(composite).Ids;
+                Assert(safeIds.Contains(vHid)&&safeIds.Contains(vIg)&&safeIds.Contains(vMi)&&!safeIds.Contains(vRoot)&&!safeIds.Contains(otherMi)&&!safeIds.Contains(otherHid),"isolates only the Vader game branch, leaves sibling and receiver visible");
+                sibling.nativeAncestors=new[]{otherHid,vMi,vRoot};
+                safeIds=IsolationSystem.SelectCandidate(composite).Ids;
+                Assert(safeIds.Contains(vHid)&&!safeIds.Contains(vMi)&&!safeIds.Contains(vRoot),"XUSB ancestor with nongame HID is never hidden");
                 var twoPads=new[]{onePad[0],new HideContainer{friendlyName="Other",devices=new[]{new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"HID\VID_1234&PID_5678\3",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\3"}}}};
                 refused=false;try{IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(twoPads));}catch(InvalidOperationException){refused=true;}Assert(refused,"ambiguous selection rejected");
                 var isolationGate=new IsolationGate();var pressed=new PadReport{Buttons=0x1000,LT=200,LX=16000};var neutral=new PadReport();

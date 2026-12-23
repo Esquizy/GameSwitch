@@ -16,7 +16,7 @@ namespace GameSwitch {
     public sealed class HideDevice {
         public bool present {get;set;} public bool gamingDevice {get;set;}
         public string deviceInstancePath {get;set;} public string baseContainerDeviceInstancePath {get;set;}
-        public string nativeContainerId {get;set;} public string[] nativeXusbPaths {get;set;} public string xusbDeviceInstancePath {get;set;} public string usage {get;set;} public string symbolicLink {get;set;}
+        public string[] nativeAncestors {get;set;} public string nativeContainerId {get;set;} public string[] nativeXusbPaths {get;set;} public string xusbDeviceInstancePath {get;set;} public string usage {get;set;} public string symbolicLink {get;set;}
     }
     public sealed class HideContainer {
         public string friendlyName {get;set;} public HideDevice[] devices {get;set;}
@@ -84,16 +84,33 @@ namespace GameSwitch {
             var byBase=pads.GroupBy(x=>String.IsNullOrEmpty(x.Device.baseContainerDeviceInstancePath)?x.Device.deviceInstancePath:x.Device.baseContainerDeviceInstancePath,StringComparer.OrdinalIgnoreCase).ToArray();
             if(byBase.Length!=1)throw new InvalidOperationException("Оставьте подключённым только один физический геймпад. Обнаружено: "+byBase.Length);
             var selected=byBase[0];var ids=new List<string>();
+            // A complete native PnP inventory lets us hide a game function, rather than a whole composite receiver.
+            // Every non-game HID node and all its ancestors are protected, including unrelated keyboards/mice.
+            bool nativeComplete=rows.All(r=>r.Device.nativeAncestors!=null&&r.Device.nativeAncestors.Length>0&&Same(r.Device.nativeAncestors[0],r.Device.deviceInstancePath));
+            var protectedNodes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if(nativeComplete)foreach(var row in rows.Where(r=>!r.Device.gamingDevice))
+                foreach(string path in row.Device.nativeAncestors)protectedNodes.Add(path);
             foreach(var x in selected){
-                var d=x.Device;ids.Add(d.deviceInstancePath);
+                var d=x.Device;
+                if(protectedNodes.Contains(d.deviceInstancePath))throw new InvalidOperationException("Игровой интерфейс используется другим HID-устройством.");
+                ids.Add(d.deviceInstancePath);
                 if(DeviceId(d.baseContainerDeviceInstancePath,"USB\\")){
-                    var other=rows.Where(r=>(Same(r.Device.baseContainerDeviceInstancePath,d.baseContainerDeviceInstancePath)||NativeHidInventory.SameContainer(r.Device.nativeContainerId,d.nativeContainerId))&&!r.Device.gamingDevice);
-                    // A shared keyboard/mouse or unknown non-game HID must never be blocked at USB parent level.
-                    if(other.Any())throw new InvalidOperationException("Геймпад использует общий USB-контейнер с другим HID-устройством. Безопасное скрытие невозможно.");
-                    ids.Add(d.baseContainerDeviceInstancePath);
+                    var other=rows.Where(r=>(Same(r.Device.baseContainerDeviceInstancePath,d.baseContainerDeviceInstancePath)||NativeHidInventory.SameContainer(r.Device.nativeContainerId,d.nativeContainerId))&&!r.Device.gamingDevice).ToArray();
+                    bool shared=other.Length>0||protectedNodes.Contains(d.baseContainerDeviceInstancePath);
+                    if(shared&&!nativeComplete)throw new InvalidOperationException("Геймпад использует общий USB-контейнер с другим HID-устройством. Безопасное скрытие невозможно.");
+                    if(!shared)ids.Add(d.baseContainerDeviceInstancePath);
+                    else{
+                        PadDiagnostics.Event("shared USB parent left visible: "+d.baseContainerDeviceInstancePath+"; protected HID="+String.Join(" | ",other.Select(r=>r.Device.deviceInstancePath)));
+                        // Intermediate USB game functions (IG/MI) may be isolated only if no non-game HID descends from them.
+                        foreach(string path in d.nativeAncestors.TakeWhile(p=>!Same(p,d.baseContainerDeviceInstancePath))){
+                            if(DeviceId(path,"USB\\")&&!Virtual(path)&&!protectedNodes.Contains(path)&&
+                                (path.IndexOf("&IG_",StringComparison.OrdinalIgnoreCase)>=0||path.IndexOf("&MI_",StringComparison.OrdinalIgnoreCase)>=0))ids.Add(path);
+                        }
+                    }
                 }
-                if(DeviceId(d.xusbDeviceInstancePath,"USB\\")||DeviceId(d.xusbDeviceInstancePath,"HID\\"))ids.Add(d.xusbDeviceInstancePath);
+                if((DeviceId(d.xusbDeviceInstancePath,"USB\\")||DeviceId(d.xusbDeviceInstancePath,"HID\\"))&&!protectedNodes.Contains(d.xusbDeviceInstancePath))ids.Add(d.xusbDeviceInstancePath);
                 if(d.nativeXusbPaths!=null)foreach(string path in d.nativeXusbPaths){
+                    if(protectedNodes.Contains(path)){PadDiagnostics.Event("XUSB node left visible because it is shared: "+path);continue;}
                     if(!Virtual(path)&&(DeviceId(path,"USB\\")||DeviceId(path,"HID\\")))ids.Add(path);
                 }
             }
