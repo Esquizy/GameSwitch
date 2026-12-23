@@ -79,6 +79,15 @@ namespace GameSwitch {
                 Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_045E&PID_028E\1",@"ROOT\VIGEMBUS\0000"})==null,"native virtual pad excluded");
                 var onePad=new[]{new HideContainer{friendlyName="Test controller",devices=new[]{new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"HID\VID_1234&PID_5678\1",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\1"}}}};
                 var candidate=IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(onePad));
+                var xusbId=@"USB\VID_1234&PID_5678&MI_00\1";
+                var matchedXusb=NativeHidInventory.MatchXusb(onePad[0].devices[0],new[]{
+                    new HideDevice{present=true,deviceInstancePath=xusbId,baseContainerDeviceInstancePath=usbBase},
+                    new HideDevice{present=true,deviceInstancePath=@"USB\VID_1234&PID_5678&MI_00\2",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\2"},
+                    new HideDevice{present=false,deviceInstancePath=@"USB\VID_1234&PID_5678&MI_01\1",baseContainerDeviceInstancePath=usbBase}});
+                Assert(matchedXusb.Length==1&&matchedXusb[0]==xusbId,"XUSB matches the exact physical receiver only");
+                onePad[0].devices[0].nativeXusbPaths=matchedXusb;
+                Assert(IsolationSystem.SelectCandidate(onePad).Ids.Contains(xusbId),"native XUSB included in actual hide set");
+                onePad[0].devices[0].nativeXusbPaths=null;
                 Assert(candidate.Ids.Length==2,"HID and USB matching container");
                 var shared=new[]{new HideContainer{friendlyName="Test shared",devices=new[]{onePad[0].devices[0],new HideDevice{present=true,gamingDevice=false,deviceInstancePath=@"HID\VID_1234&PID_5678\2",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\1",usage="Keyboard"}}}};
                 bool refused=false;try{IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(shared));}catch(InvalidOperationException){refused=true;}Assert(refused,"shared keyboard container is rejected");

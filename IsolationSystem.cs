@@ -16,7 +16,7 @@ namespace GameSwitch {
     public sealed class HideDevice {
         public bool present {get;set;} public bool gamingDevice {get;set;}
         public string deviceInstancePath {get;set;} public string baseContainerDeviceInstancePath {get;set;}
-        public string xusbDeviceInstancePath {get;set;} public string usage {get;set;} public string symbolicLink {get;set;}
+        public string[] nativeXusbPaths {get;set;} public string xusbDeviceInstancePath {get;set;} public string usage {get;set;} public string symbolicLink {get;set;}
     }
     public sealed class HideContainer {
         public string friendlyName {get;set;} public HideDevice[] devices {get;set;}
@@ -93,6 +93,9 @@ namespace GameSwitch {
                     ids.Add(d.baseContainerDeviceInstancePath);
                 }
                 if(DeviceId(d.xusbDeviceInstancePath,"USB\\")||DeviceId(d.xusbDeviceInstancePath,"HID\\"))ids.Add(d.xusbDeviceInstancePath);
+                if(d.nativeXusbPaths!=null)foreach(string path in d.nativeXusbPaths){
+                    if(!Virtual(path)&&(DeviceId(path,"USB\\")||DeviceId(path,"HID\\")))ids.Add(path);
+                }
             }
             return new HideCandidate{Name=selected.First().Name??"Геймпад",Ids=ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),Links=selected.Select(x=>x.Device.symbolicLink).Where(x=>!String.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),Transport=selected.Any(x=>DeviceId(x.Device.baseContainerDeviceInstancePath,"USB\\"))?"USB/радиоприёмник":"Bluetooth/HID"};
         }
@@ -104,7 +107,9 @@ namespace GameSwitch {
                 groups=NativeHidInventory.Read();
                 PadDiagnostics.Event("native HID inventory groups="+groups.Length+" present interfaces="+groups.Sum(g=>g.devices.Length));
             }
-            return SelectCandidate(groups);
+            var result=SelectCandidate(groups);
+            PadDiagnostics.Event("candidate hide IDs: "+String.Join(" | ",result.Ids));
+            return result;
         }
         static string[] Hidden(){return Entries(Run("--dev-list"),"--dev-hide");}
         static string[] Apps(){return Entries(Run("--app-list"),"--app-reg");}

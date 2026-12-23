@@ -82,8 +82,25 @@ namespace GameSwitch {
                 String.Equals(id,"HID_DEVICE_UP:0001_U:0005",StringComparison.OrdinalIgnoreCase)||
                 String.Equals(id,"HID_DEVICE_SYSTEM_GAME",StringComparison.OrdinalIgnoreCase));
         }
+        internal static string[] MatchXusb(HideDevice pad,HideDevice[] xusb){
+            if(!pad.gamingDevice||String.IsNullOrEmpty(pad.baseContainerDeviceInstancePath))return new string[0];
+            return xusb.Where(x=>x.present&&!String.IsNullOrEmpty(x.deviceInstancePath)&&
+                String.Equals(x.baseContainerDeviceInstancePath,pad.baseContainerDeviceInstancePath,StringComparison.OrdinalIgnoreCase)&&
+                (Starts(x.deviceInstancePath,@"USB\")||Starts(x.deviceInstancePath,@"HID\"))&&!Has(x.deviceInstancePath,"VIGEM"))
+                .Select(x=>x.deviceInstancePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
         internal static HideContainer[] Read(){
             Guid guid;HidD_GetHidGuid(out guid);
+            var hid=ReadInterfaces(guid,false);
+            var xusb=ReadInterfaces(new Guid("ec87f1e3-c13b-4100-b5f7-8b84d54260cb"),true).SelectMany(g=>g.devices).ToArray();
+            PadDiagnostics.Event("native XUSB inventory interfaces="+xusb.Length);
+            foreach(var d in hid.SelectMany(g=>g.devices).Where(d=>d.gamingDevice)){
+                d.nativeXusbPaths=MatchXusb(d,xusb);
+                PadDiagnostics.Event("native controller HID="+d.deviceInstancePath+" base="+d.baseContainerDeviceInstancePath+" XUSB="+String.Join(" | ",d.nativeXusbPaths));
+            }
+            return hid;
+        }
+        static HideContainer[] ReadInterfaces(Guid guid,bool xusb){
             IntPtr set=SetupDiGetClassDevs(ref guid,null,IntPtr.Zero,0x12); // PRESENT | DEVICEINTERFACE
             if(set==new IntPtr(-1))throw Fail("enumeration",Marshal.GetLastWin32Error());
             var rows=new List<HideContainer>();
@@ -107,8 +124,8 @@ namespace GameSwitch {
                         if(String.IsNullOrEmpty(link))throw new InvalidOperationException("Windows HID: empty device interface.");
                         string[] chain=Ancestors(dev.DevInst);
                         string id=chain[0],baseId=PhysicalBase(chain);
-                        bool game=IsGaming(Property(set,ref dev,1)); // SPDRP_HARDWAREID, not localized descriptions
-                        if(game&&baseId==null&&!chain.Any(x=>Has(x,"VIGEM")))throw new InvalidOperationException("Windows HID: не удалось однозначно определить физический контейнер геймпада.");
+                        bool game=xusb||IsGaming(Property(set,ref dev,1)); // SPDRP_HARDWAREID, not localized descriptions
+                        if(!xusb&&game&&baseId==null&&!chain.Any(x=>Has(x,"VIGEM")))throw new InvalidOperationException("Windows HID: не удалось однозначно определить физический контейнер геймпада.");
                         string name=Property(set,ref dev,12).FirstOrDefault()??Property(set,ref dev,0).FirstOrDefault()??id;
                         rows.Add(new HideContainer{friendlyName=name,devices=new[]{new HideDevice{
                             present=true,gamingDevice=game&&baseId!=null,deviceInstancePath=id,
