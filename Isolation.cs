@@ -239,11 +239,13 @@ namespace GameSwitch {
                 if(useSony){stage="preflight HID";await Task.Run(()=>IsolationSystem.VerifySonyAccess(candidate,false));}
                 stage="hide";await Task.Run(()=>IsolationSystem.Begin(candidate));
                 stage="verify";
+                Exception first=null;
                 try{
                     if(steamRunning)throw new InvalidOperationException("Steam уже открыт: нужно закрыть прежние дескрипторы физического контроллера переподключением.");
                     if(useSony)await Task.Run(()=>IsolationSystem.VerifySonyAccess(candidate,true));
                     else await Task.Run(()=>IsolationSystem.VerifyXInputHidden());
-                }catch(Exception first){
+                }catch(Exception ex){first=ex;}
+                if(first!=null){
                     PadDiagnostics.Event("initial hide verification failed: "+first.Message);
                     if(!interactive)throw new InvalidOperationException("Нужно переподключить геймпад. Вызовите быстрое меню для подготовки.",first);
                     lastSony=IntPtr.Zero;
