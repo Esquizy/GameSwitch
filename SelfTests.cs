@@ -117,6 +117,14 @@ namespace GameSwitch {
                 Assert(safeIds.Contains(vHid)&&!safeIds.Contains(vMi)&&!safeIds.Contains(vRoot),"XUSB ancestor with nongame HID is never hidden");
                 var twoPads=new[]{onePad[0],new HideContainer{friendlyName="Other",devices=new[]{new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"HID\VID_1234&PID_5678\3",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\3"}}}};
                 refused=false;try{IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(twoPads));}catch(InvalidOperationException){refused=true;}Assert(refused,"ambiguous selection rejected");
+                int physicalSlot,virtualSlot;
+                var localXinput=new Dictionary<int,string>{{0,"VADER"},{1,"VIRTUAL"}};
+                Assert(PadBridge.ResolveSlots(localXinput,"VADER",false,out physicalSlot,out virtualSlot)&&physicalSlot==0&&virtualSlot==1,"local XInput virtual slot independent of ViGEm global index");
+                localXinput=new Dictionary<int,string>{{0,"VIRTUAL"},{2,"VADER"}};
+                Assert(PadBridge.ResolveSlots(localXinput,"VADER",false,out physicalSlot,out virtualSlot)&&physicalSlot==2&&virtualSlot==0,"physical slot reassignment correctly mapped");
+                Assert(!PadBridge.ResolveSlots(new Dictionary<int,string>{{0,"VADER"},{1,"VADER"}},"VADER",false,out physicalSlot,out virtualSlot),"ambiguous same identity rejected");
+                Assert(!PadBridge.ResolveSlots(new Dictionary<int,string>{{0,"VADER"}},"VADER",false,out physicalSlot,out virtualSlot),"missing virtual slot rejected");
+                Assert(PadBridge.ResolveSlots(new Dictionary<int,string>{{2,"VIRTUAL"}},null,true,out physicalSlot,out virtualSlot)&&physicalSlot==-1&&virtualSlot==2,"Sony bridge only local virtual XInput");
                 var isolationGate=new IsolationGate();var pressed=new PadReport{Buttons=0x1000,LT=200,LX=16000};var neutral=new PadReport();
                 Assert(isolationGate.Filter(pressed).Buttons==0,"bridge waits for initial neutral");
                 Assert(isolationGate.Phase=="waiting-release"&&new PadReport().Zero&&!pressed.Zero,"initial neutral and phase");

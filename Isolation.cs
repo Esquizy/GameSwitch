@@ -107,19 +107,75 @@ namespace GameSwitch {
     internal sealed class PadBridge : IDisposable {
         [StructLayout(LayoutKind.Sequential)] struct XState {public uint Packet;public PadReport Report;}
         [DllImport("xinput1_4.dll")] static extern uint XInputGetState(uint index,out XState state);
+        // ViGEm's reported user index is not necessarily the index in this whitelisted process.
+        // Query the process-local XInput view without generating artificial inputs.
+        [StructLayout(LayoutKind.Explicit,Size=32)] struct XCapabilitiesEx {
+            [FieldOffset(0)] public byte Type;
+            [FieldOffset(1)] public byte SubType;
+            [FieldOffset(2)] public ushort Flags;
+            [FieldOffset(20)] public ushort Vendor;
+            [FieldOffset(22)] public ushort Product;
+            [FieldOffset(24)] public ushort Version;
+        }
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate uint GetCapabilitiesEx(uint reserved,uint index,uint flags,out XCapabilitiesEx caps);
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+        [DllImport("kernel32.dll",ExactSpelling=true)] static extern IntPtr GetProcAddress(IntPtr lib,IntPtr ordinal);
+        static string Fingerprint(int slot){
+            IntPtr library=GetModuleHandle("xinput1_4.dll");
+            IntPtr function=library==IntPtr.Zero?IntPtr.Zero:GetProcAddress(library,new IntPtr(108));
+            if(function==IntPtr.Zero)return null;
+            var get=(GetCapabilitiesEx)Marshal.GetDelegateForFunctionPointer(function,typeof(GetCapabilitiesEx));
+            XCapabilitiesEx caps;
+            if(get(1,(uint)slot,0,out caps)!=0||caps.Vendor==0||caps.Product==0)return null;
+            return String.Format("{0:X4}:{1:X4}:{2:X4}:{3:X4}:{4:X2}:{5:X2}",caps.Vendor,caps.Product,caps.Version,caps.Flags,caps.Type,caps.SubType);
+        }
+        static Dictionary<int,string> LocalSlots(){
+            var result=new Dictionary<int,string>();
+            for(uint i=0;i<4;i++){XState x;if(XInputGetState(i,out x)==0)result[(int)i]=Fingerprint((int)i);}
+            return result;
+        }
+        internal static bool ResolveSlots(IDictionary<int,string> local,string source,bool sony,out int physicalSlot,out int virtualSlot){
+            physicalSlot=-1;virtualSlot=-1;
+            if(sony){if(local.Count!=1)return false;virtualSlot=local.Keys.First();return true;}
+            if(local.Count!=2||String.IsNullOrEmpty(source))return false;
+            var matching=local.Where(k=>String.Equals(k.Value,source,StringComparison.Ordinal)).ToArray();
+            if(matching.Length!=1)return false;
+            int match=matching[0].Key;physicalSlot=match;virtualSlot=local.Keys.Single(k=>k!=match);
+            if(String.IsNullOrEmpty(local[virtualSlot]))return false;
+            return true;
+        }
+        static string SlotSummary(IDictionary<int,string> slots){return String.Join(" | ",slots.Select(k=>k.Key+"="+(k.Value??"unknown")));}
+        public static bool ExactlyOneNeutral(){int slot=SingleXInput();XState state;return slot>=0&&XInputGetState((uint)slot,out state)==0&&state.Report.Zero;}
         readonly object sync=new object();readonly IsolationGate gate=new IsolationGate();
         VirtualPad pad;Thread worker;bool stop;string failure;
-        readonly int physical;readonly IntPtr sony;PadReport latest;long last;
-        string priorPhase,priorIn,priorOut;ushort priorButtons;long priorSample;bool reportedFailure;
+        readonly int physical,localVirtual;readonly string sourceIdentity,virtualIdentity;readonly IntPtr sony;PadReport latest;long last;
+        string priorPhase,priorIn,priorOut;ushort priorButtons;long priorSample,priorSlotCheck;bool reportedFailure;
         public static int SingleXInput(){int slot=-1;for(uint i=0;i<4;i++){XState x;if(XInputGetState(i,out x)==0){if(slot>=0)throw new InvalidOperationException("Оставьте подключённым только один физический XInput-геймпад.");slot=(int)i;}}return slot;}
-        public int VirtualSlot {get{return pad.Slot;}}
+        public int VirtualSlot {get{return localVirtual;}}
         public string Failure {get{lock(sync)return failure;}}
         public PadBridge(int slot,IntPtr sonyHandle,PadReport report){
             if(slot<0&&sonyHandle==IntPtr.Zero)throw new InvalidOperationException("Нажмите кнопку на подключённом геймпаде и повторите.");
-            physical=slot;sony=sonyHandle;latest=report;last=Stopwatch.GetTimestamp();
-            pad=new VirtualPad();if(slot==pad.Slot){pad.Dispose();throw new InvalidOperationException("Конфликт физического и виртуального слотов.");}
-            PadDiagnostics.Event("bridge created: source="+(slot>=0?"XInput slot "+slot:"Sony HID")+" virtual slot="+pad.Slot);
-            worker=new Thread(Run){IsBackground=true,Name="GameSwitch virtual pad"};worker.Start();
+            sony=sonyHandle;latest=report;last=Stopwatch.GetTimestamp();
+            var before=LocalSlots();
+            sourceIdentity=slot>=0&&before.ContainsKey(slot)?before[slot]:null;
+            PadDiagnostics.Event("bridge local slots before: "+SlotSummary(before));
+            if(slot>=0&&(before.Count!=1||String.IsNullOrEmpty(sourceIdentity)))throw new InvalidOperationException("Не удалось однозначно определить физический XInput.");
+            int p=-1,v=-1;Dictionary<int,string> after=null;
+            pad=new VirtualPad();
+            try{
+                bool mapped=false;
+                for(int attempt=0;attempt<80;attempt++){
+                    after=LocalSlots();
+                    if(ResolveSlots(after,sourceIdentity,slot<0,out p,out v)){XState state;if(XInputGetState((uint)v,out state)==0&&state.Report.Zero){mapped=true;break;}}
+                    Thread.Sleep(25);
+                }
+                PadDiagnostics.Event("bridge local slots after: "+SlotSummary(after)+" ViGEm index="+pad.Slot+" physical="+p+" virtual="+v);
+                if(!mapped)throw new InvalidOperationException("Не удалось безопасно разделить физический и виртуальный XInput в GameSwitch.");
+                physical=p;localVirtual=v;virtualIdentity=after[v];
+                IsolationSystem.VerifyVirtualNeutral();
+                PadDiagnostics.Event("bridge created: source="+(physical>=0?"XInput slot "+physical:"Sony HID")+" local virtual slot="+localVirtual+" ViGEm index="+pad.Slot);
+                worker=new Thread(Run){IsBackground=true,Name="GameSwitch virtual pad"};worker.Start();
+            }catch{pad.Dispose();throw;}
         }
         public void Raw(IntPtr handle,PadReport report){if(handle!=sony||physical>=0)return;lock(sync){latest=report;last=Stopwatch.GetTimestamp();}}
         public void Removed(IntPtr handle){if(physical<0&&handle==sony)lock(sync){last=0;failure="PlayStation отключён. Перезапустите изоляцию.";}}
@@ -129,13 +185,15 @@ namespace GameSwitch {
                 try{
                     if(failure!=null)return false;
                     if(yes){
-                        for(uint i=0;i<4;i++){XState x;if((int)i!=physical&&(int)i!=pad.Slot&&XInputGetState(i,out x)==0)throw new InvalidOperationException("Обнаружен ещё один XInput-контроллер.");}
+                        for(uint i=0;i<4;i++){XState x;if((int)i!=physical&&(int)i!=localVirtual&&XInputGetState(i,out x)==0)throw new InvalidOperationException("Обнаружен ещё один XInput-контроллер.");}
                     }
                     pad.Send(new PadReport());
                     if(yes){
+                        var current=LocalSlots();int p,v;
+                        if(!ResolveSlots(current,sourceIdentity,physical<0,out p,out v)||p!=physical||v!=localVirtual||!String.Equals(current[v],virtualIdentity,StringComparison.Ordinal))throw new InvalidOperationException("XInput-слоты изменились. Перезапустите изоляцию.");
                         // Prove the virtual device actually reports neutral before opening the menu.
                         bool verified=false;
-                        for(int i=0;i<20;i++){XState x;if(XInputGetState((uint)pad.Slot,out x)==0&&x.Report.Zero){verified=true;break;}Thread.Sleep(5);}
+                        for(int i=0;i<20;i++){XState x;if(XInputGetState((uint)localVirtual,out x)==0&&x.Report.Zero){verified=true;break;}Thread.Sleep(5);}
                         if(!verified)throw new InvalidOperationException("Виртуальный контроллер не подтвердил нейтральное состояние.");
                     }
                     PadDiagnostics.Event("mute="+yes+" virtual neutral update OK; phase="+gate.Phase);return true;
@@ -149,7 +207,12 @@ namespace GameSwitch {
                     try{
                         PadReport value=new PadReport();
                         if(failure==null){
-                            if(physical>=0){XState x;if(XInputGetState((uint)physical,out x)!=0)failure="XInput отключён. Перезапустите изоляцию.";else value=x.Report;}
+                            long now=Stopwatch.GetTimestamp();
+                            if((now-priorSlotCheck)*1000.0/Stopwatch.Frequency>=250){
+                                priorSlotCheck=now;var slots=LocalSlots();int p,v;
+                                if(!ResolveSlots(slots,sourceIdentity,physical<0,out p,out v)||p!=physical||v!=localVirtual||!String.Equals(slots[v],virtualIdentity,StringComparison.Ordinal))failure="XInput-слоты изменились. Перезапустите изоляцию.";
+                            }
+                            if(failure==null&&physical>=0){XState x;if(XInputGetState((uint)physical,out x)!=0)failure="XInput отключён. Перезапустите изоляцию.";else value=x.Report;}
                             else if(last!=0&&(Stopwatch.GetTimestamp()-last)*1000.0/Stopwatch.Frequency<300)value=latest;
                         }
                         var output=failure==null?gate.Filter(value):new PadReport();

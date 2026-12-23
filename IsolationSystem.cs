@@ -209,21 +209,27 @@ namespace GameSwitch {
             VerifyProbe(new HidProbeRequest{Links=candidate.Links,Hidden=hidden});
         }
         public static void VerifyXInputHidden(){VerifyProbe(null);}
-        static void VerifyProbe(HidProbeRequest request){
+        public static void VerifyVirtualNeutral(){VerifyProbe(null,true);}
+        static void VerifyProbe(HidProbeRequest request,bool virtualNeutral=false){
             Directory.CreateDirectory(Root);var dir=Path.Combine(Root,"probe-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
             try{
                 string exe=Path.Combine(dir,"GameSwitch-probe.exe");File.Copy(Application.ExecutablePath,exe);
                 if(request!=null)File.WriteAllText(Path.Combine(dir,"probe-hid.json"),new JavaScriptSerializer().Serialize(request));
+                if(virtualNeutral)File.WriteAllText(Path.Combine(dir,"probe-virtual-neutral.txt"),"verify");
                 using(var p=Process.Start(new ProcessStartInfo(exe,"--isolation-probe"){UseShellExecute=false,CreateNoWindow=true})){
                     if(p==null)throw new InvalidOperationException("Не удалось проверить изоляцию.");
                     if(!p.WaitForExit(10000)){try{p.Kill();}catch{}throw new TimeoutException("Проверка изоляции не ответила.");}
-                    PadDiagnostics.Event("independent probe "+(request==null?"XInput hidden":"HID hidden="+request.Hidden)+" exit="+p.ExitCode);
-                    if(p.ExitCode!=0)throw new InvalidOperationException(request==null?"Физический XInput всё ещё виден обычным приложениям. Изоляция отменена.":"Проверка доступа к физическому HID не пройдена. Код: "+p.ExitCode);
+                    PadDiagnostics.Event("independent probe "+(virtualNeutral?"virtual neutral":request==null?"XInput hidden":"HID hidden="+request.Hidden)+" exit="+p.ExitCode);
+                    if(p.ExitCode!=0)throw new InvalidOperationException(virtualNeutral?"Обычные приложения не подтвердили единственный нейтральный виртуальный XInput.":request==null?"Физический XInput всё ещё виден обычным приложениям. Изоляция отменена.":"Проверка доступа к физическому HID не пройдена. Код: "+p.ExitCode);
                 }
             }finally{try{Directory.Delete(dir,true);}catch{}}
         }
         public static int Probe(){
             try{
+                if(File.Exists(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"probe-virtual-neutral.txt"))){
+                    for(int attempt=0;attempt<40;attempt++){if(PadBridge.ExactlyOneNeutral())return 0;Thread.Sleep(25);}
+                    return 8;
+                }
                 string file=Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"probe-hid.json");
                 if(!File.Exists(file))return PadBridge.SingleXInput()<0?0:1;
                 var r=new JavaScriptSerializer().Deserialize<HidProbeRequest>(File.ReadAllText(file));
