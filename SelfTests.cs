@@ -127,6 +127,12 @@ namespace GameSwitch {
                 Assert(PadBridge.ResolveSlots(new Dictionary<int,string>{{2,"VIRTUAL"}},null,true,out physicalSlot,out virtualSlot)&&physicalSlot==-1&&virtualSlot==2,"Sony bridge only local virtual XInput");
                 Assert(new PadReport{LX=-1,RY=128}.ObservedNeutral&&!new PadReport{LX=129}.ObservedNeutral&&!new PadReport{Buttons=0x1000}.ObservedNeutral&&!new PadReport{LT=1}.ObservedNeutral,"public neutral check tolerates stick rounding but never buttons or triggers");
                 Assert(System.Runtime.InteropServices.Marshal.SizeOf(typeof(PadReport))==12,"XInput and ViGEm report ABI");
+                // ViGEm startup regression: repeating the cached zero never replaces its seeded report.
+                var cachedReport=new PadReport();
+                var exposedReport=new PadReport{LX=-3356,LY=-1869,RX=-3255,RY=-848};
+                var primeReports=new List<PadReport>();
+                VirtualPad.PrimeReports(report=>{primeReports.Add(report);if(!report.Equals(cachedReport)){cachedReport=report;exposedReport=report;}},ms=>{});
+                Assert(primeReports.Count==2&&primeReports[0].LX==1&&primeReports[0].ObservedNeutral&&primeReports[1].Zero&&exposedReport.Zero,"ViGEm prime defeats duplicate zero suppression without buttons or triggers");
                 var isolationGate=new IsolationGate();var pressed=new PadReport{Buttons=0x1000,LT=200,LX=16000};var neutral=new PadReport();
                 Assert(isolationGate.Filter(pressed).Buttons==0,"bridge waits for initial neutral");
                 Assert(isolationGate.Phase=="waiting-release"&&new PadReport().Zero&&!pressed.Zero,"initial neutral and phase");

@@ -97,6 +97,14 @@ namespace GameSwitch {
             }catch{Dispose();throw;}
         }
         public void Send(PadReport value){Check(update(client,target,value));}
+        // ViGEm's cached initial XUSB report is zero while the visible startup report can contain
+        // seeded axis values. A distinct (one-count, no buttons/triggers) report forces an update.
+        internal static void PrimeReports(Action<PadReport> send,Action<int> wait){
+            try{send(new PadReport{LX=1});wait(20);}
+            finally{send(new PadReport());}
+            wait(20);
+        }
+        public void Prime(){PrimeReports(Send,Thread.Sleep);}
         public void Dispose(){
             if(added){try{Send(new PadReport());}catch{}try{remove(client,target);}catch{}added=false;}
             if(target!=IntPtr.Zero){freeTarget(target);target=IntPtr.Zero;}
@@ -185,9 +193,11 @@ namespace GameSwitch {
                 if(!mapped)throw new InvalidOperationException("Не удалось безопасно разделить физический и виртуальный XInput в GameSwitch.");
                 physical=p;localVirtual=v;virtualIdentity=after[v];
                 XState observed;uint query=XInputGetState((uint)v,out observed);
-                PadDiagnostics.Event("bridge local virtual sample: status="+query+" "+observed.Report.Summary());
+                PadDiagnostics.Event("bridge virtual before prime: status="+query+" "+observed.Report.Summary());
+                pad.Prime();
+                query=XInputGetState((uint)v,out observed);
+                PadDiagnostics.Event("bridge virtual after prime: status="+query+" "+observed.Report.Summary());
                 // Verify from a process outside the physical controller whitelist, not the cached view of this process.
-                pad.Send(new PadReport());
                 IsolationSystem.VerifyVirtualNeutral();
                 PadDiagnostics.Event("bridge created: source="+(physical>=0?"XInput slot "+physical:"Sony HID")+" local virtual slot="+localVirtual+" ViGEm index="+pad.Slot);
                 worker=new Thread(Run){IsBackground=true,Name="GameSwitch virtual pad"};worker.Start();
