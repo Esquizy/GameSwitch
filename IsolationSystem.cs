@@ -66,8 +66,19 @@ namespace GameSwitch {
         static bool DeviceId(string s,string prefix){return !String.IsNullOrWhiteSpace(s)&&s.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&s.IndexOfAny(new[]{'"','\r','\n','\0'})<0;}
         static bool Virtual(string s){return !String.IsNullOrEmpty(s)&&(s.IndexOf("VIGEM",StringComparison.OrdinalIgnoreCase)>=0||s.IndexOf("ROOT\\",StringComparison.OrdinalIgnoreCase)==0||s.IndexOf("SWD\\",StringComparison.OrdinalIgnoreCase)==0);}
         internal static HideCandidate Candidate(string json){
-            var groups=new JavaScriptSerializer().Deserialize<HideContainer[]>(json);
-            if(groups==null)throw new InvalidOperationException("Нет списка контроллеров.");
+            return SelectCandidate(ParseInventory(json));
+        }
+        internal static HideContainer[] ParseInventory(string json){
+            // A successful CLI exit is not proof of a complete inventory (localized device text can truncate stdout).
+            if(String.IsNullOrWhiteSpace(json)||!json.Trim().EndsWith("]",StringComparison.Ordinal))throw new FormatException("HidHide returned an incomplete device inventory.");
+            HideContainer[] groups;
+            try{groups=new JavaScriptSerializer{MaxJsonLength=16*1024*1024}.Deserialize<HideContainer[]>(json);}
+            catch(ArgumentException ex){throw new FormatException("HidHide returned invalid device JSON.",ex);}
+            catch(InvalidOperationException ex){throw new FormatException("HidHide returned invalid device JSON.",ex);}
+            if(groups==null||groups.Any(g=>g==null||g.devices==null||g.devices.Any(d=>d==null||d.present&&String.IsNullOrWhiteSpace(d.deviceInstancePath))))throw new FormatException("HidHide returned an incomplete device inventory.");
+            return groups;
+        }
+        internal static HideCandidate SelectCandidate(HideContainer[] groups){
             var rows=groups.Where(g=>g!=null&&g.devices!=null).SelectMany(g=>g.devices.Where(d=>d!=null&&d.present).Select(d=>new{Device=d,Name=g.friendlyName})).ToArray();
             var pads=rows.Where(x=>x.Device.gamingDevice&&DeviceId(x.Device.deviceInstancePath,"HID\\")&&!Virtual(x.Device.deviceInstancePath)&&!Virtual(x.Device.baseContainerDeviceInstancePath)).ToArray();
             var byBase=pads.GroupBy(x=>String.IsNullOrEmpty(x.Device.baseContainerDeviceInstancePath)?x.Device.deviceInstancePath:x.Device.baseContainerDeviceInstancePath,StringComparer.OrdinalIgnoreCase).ToArray();
@@ -85,7 +96,16 @@ namespace GameSwitch {
             }
             return new HideCandidate{Name=selected.First().Name??"Геймпад",Ids=ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),Links=selected.Select(x=>x.Device.symbolicLink).Where(x=>!String.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),Transport=selected.Any(x=>DeviceId(x.Device.baseContainerDeviceInstancePath,"USB\\"))?"USB/радиоприёмник":"Bluetooth/HID"};
         }
-        public static HideCandidate Detect(){return Candidate(Run("--dev-all"));}
+        public static HideCandidate Detect(){
+            HideContainer[] groups;
+            try{groups=ParseInventory(Run("--dev-all"));}
+            catch(FormatException ex){
+                PadDiagnostics.Event("HidHide inventory invalid ("+ex.Message+"); using native Windows HID inventory");
+                groups=NativeHidInventory.Read();
+                PadDiagnostics.Event("native HID inventory groups="+groups.Length+" present interfaces="+groups.Sum(g=>g.devices.Length));
+            }
+            return SelectCandidate(groups);
+        }
         static string[] Hidden(){return Entries(Run("--dev-list"),"--dev-hide");}
         static string[] Apps(){return Entries(Run("--app-list"),"--app-reg");}
         static void Save(HideJournal j){Store.Atomic(Journal,f=>{var bytes=System.Text.Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(j));f.Write(bytes,0,bytes.Length);});}

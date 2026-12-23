@@ -68,6 +68,15 @@ namespace GameSwitch {
         }
         public static int Run(){
             try{
+                // Regression: HidHide 1.5.230 on localized Windows can exit successfully with a cut-off JSON string.
+                bool truncated=false;try{IsolationSystem.ParseInventory("[{\"friendlyName\":\"Actions DP-HS-1015\",\"devices\":[{\"description\":\"HID-");}catch(FormatException){truncated=true;}
+                Assert(truncated,"truncated HidHide inventory rejected without using partial rows");
+                Assert(NativeHidInventory.IsGaming(new[]{"HID_DEVICE_UP:0001_U:0005"})&&NativeHidInventory.IsGaming(new[]{"HID_DEVICE_UP:0001_U:0004"})&&!NativeHidInventory.IsGaming(new[]{"HID_DEVICE_SYSTEM_KEYBOARD","HID_DEVICE_UP:000C_U:0001"}),"native HID usage classification independent of locale");
+                var usbBase=@"USB\VID_1234&PID_5678\1";
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_1234&PID_5678&MI_00\1",@"USB\VID_1234&PID_5678&MI_00\1",usbBase,@"USB\VID_FFFF&PID_FFFF\HUB"})==usbBase,"native composite receiver grouping");
+                var btBase=@"BTHENUM\DEV_123456789012\1";
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_054C&PID_0CE6\1",btBase,usbBase})==btBase,"Bluetooth controller never hides USB radio");
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_045E&PID_028E\1",@"ROOT\VIGEMBUS\0000"})==null,"native virtual pad excluded");
                 var onePad=new[]{new HideContainer{friendlyName="Test controller",devices=new[]{new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"HID\VID_1234&PID_5678\1",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\1"}}}};
                 var candidate=IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(onePad));
                 Assert(candidate.Ids.Length==2,"HID and USB matching container");
