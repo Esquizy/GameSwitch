@@ -24,6 +24,8 @@ namespace GameSwitch {
         public ushort Buttons; public byte LT,RT; public short LX,LY,RX,RY;
         public bool Neutral {get{return Buttons==0&&LT<20&&RT<20&&Math.Abs((int)LX)<8000&&Math.Abs((int)LY)<8000&&Math.Abs((int)RX)<8000&&Math.Abs((int)RY)<8000;}}
         public bool Zero {get{return Buttons==0&&LT==0&&RT==0&&LX==0&&LY==0&&RX==0&&RY==0;}}
+        // Observed XInput reports may round stick centers; never accept buttons or trigger input.
+        public bool ObservedNeutral {get{return Buttons==0&&LT==0&&RT==0&&Math.Abs((int)LX)<=128&&Math.Abs((int)LY)<=128&&Math.Abs((int)RX)<=128&&Math.Abs((int)RY)<=128;}}
         public string Summary(){return String.Format("buttons={0:X4} LT={1} RT={2} LX={3} LY={4} RX={5} RY={6}",Buttons,LT,RT,LX,LY,RX,RY);}
         static short Axis(byte b,bool invert){int v=(b-128)*256;return (short)Math.Max(-32768,Math.Min(32767,invert?-v:v));}
         public static bool Sony(string device,byte[] b,out PadReport r){
@@ -145,7 +147,17 @@ namespace GameSwitch {
             return true;
         }
         static string SlotSummary(IDictionary<int,string> slots){return String.Join(" | ",slots.Select(k=>k.Key+"="+(k.Value??"unknown")));}
-        public static bool ExactlyOneNeutral(){int slot=SingleXInput();XState state;return slot>=0&&XInputGetState((uint)slot,out state)==0&&state.Report.Zero;}
+        public static bool ExactlyOneNeutral(out string detail){
+            var states=new List<string>();bool neutral=false;
+            for(uint slot=0;slot<4;slot++){
+                XState state;uint status=XInputGetState(slot,out state);
+                if(status!=0)continue;
+                states.Add("slot "+slot+" "+(Fingerprint((int)slot)??"unknown")+" "+state.Report.Summary());
+                neutral=state.Report.ObservedNeutral;
+            }
+            detail=states.Count==0?"no XInput":String.Join(" | ",states);
+            return states.Count==1&&neutral;
+        }
         readonly object sync=new object();readonly IsolationGate gate=new IsolationGate();
         VirtualPad pad;Thread worker;bool stop;string failure;
         readonly int physical,localVirtual;readonly string sourceIdentity,virtualIdentity;readonly IntPtr sony;PadReport latest;long last;
@@ -166,12 +178,16 @@ namespace GameSwitch {
                 bool mapped=false;
                 for(int attempt=0;attempt<80;attempt++){
                     after=LocalSlots();
-                    if(ResolveSlots(after,sourceIdentity,slot<0,out p,out v)){XState state;if(XInputGetState((uint)v,out state)==0&&state.Report.Zero){mapped=true;break;}}
+                    if(ResolveSlots(after,sourceIdentity,slot<0,out p,out v)){mapped=true;break;}
                     Thread.Sleep(25);
                 }
                 PadDiagnostics.Event("bridge local slots after: "+SlotSummary(after)+" ViGEm index="+pad.Slot+" physical="+p+" virtual="+v);
                 if(!mapped)throw new InvalidOperationException("Не удалось безопасно разделить физический и виртуальный XInput в GameSwitch.");
                 physical=p;localVirtual=v;virtualIdentity=after[v];
+                XState observed;uint query=XInputGetState((uint)v,out observed);
+                PadDiagnostics.Event("bridge local virtual sample: status="+query+" "+observed.Report.Summary());
+                // Verify from a process outside the physical controller whitelist, not the cached view of this process.
+                pad.Send(new PadReport());
                 IsolationSystem.VerifyVirtualNeutral();
                 PadDiagnostics.Event("bridge created: source="+(physical>=0?"XInput slot "+physical:"Sony HID")+" local virtual slot="+localVirtual+" ViGEm index="+pad.Slot);
                 worker=new Thread(Run){IsBackground=true,Name="GameSwitch virtual pad"};worker.Start();
@@ -191,10 +207,11 @@ namespace GameSwitch {
                     if(yes){
                         var current=LocalSlots();int p,v;
                         if(!ResolveSlots(current,sourceIdentity,physical<0,out p,out v)||p!=physical||v!=localVirtual||!String.Equals(current[v],virtualIdentity,StringComparison.Ordinal))throw new InvalidOperationException("XInput-слоты изменились. Перезапустите изоляцию.");
-                        // Prove the virtual device actually reports neutral before opening the menu.
-                        bool verified=false;
-                        for(int i=0;i<20;i++){XState x;if(XInputGetState((uint)localVirtual,out x)==0&&x.Report.Zero){verified=true;break;}Thread.Sleep(5);}
-                        if(!verified)throw new InvalidOperationException("Виртуальный контроллер не подтвердил нейтральное состояние.");
+                        // The public XInput view is what Steam and games consume. A cached or differently
+                        // indexed local state is diagnostic only, never the authority for isolation.
+                        XState local;uint status=XInputGetState((uint)localVirtual,out local);
+                        PadDiagnostics.Event("menu local virtual sample: status="+status+" "+local.Report.Summary());
+                        IsolationSystem.VerifyVirtualNeutral();
                     }
                     PadDiagnostics.Event("mute="+yes+" virtual neutral update OK; phase="+gate.Phase);return true;
                 }catch(Exception ex){failure=ex.Message;PadDiagnostics.Event("mute verification failed: "+ex.Message);return false;}

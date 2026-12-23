@@ -219,6 +219,8 @@ namespace GameSwitch {
                 using(var p=Process.Start(new ProcessStartInfo(exe,"--isolation-probe"){UseShellExecute=false,CreateNoWindow=true})){
                     if(p==null)throw new InvalidOperationException("Не удалось проверить изоляцию.");
                     if(!p.WaitForExit(10000)){try{p.Kill();}catch{}throw new TimeoutException("Проверка изоляции не ответила.");}
+                    string result=Path.Combine(dir,"probe-result.txt");
+                    if(File.Exists(result))PadDiagnostics.Event("public XInput sample: "+File.ReadAllText(result));
                     PadDiagnostics.Event("independent probe "+(virtualNeutral?"virtual neutral":request==null?"XInput hidden":"HID hidden="+request.Hidden)+" exit="+p.ExitCode);
                     if(p.ExitCode!=0)throw new InvalidOperationException(virtualNeutral?"Обычные приложения не подтвердили единственный нейтральный виртуальный XInput.":request==null?"Физический XInput всё ещё виден обычным приложениям. Изоляция отменена.":"Проверка доступа к физическому HID не пройдена. Код: "+p.ExitCode);
                 }
@@ -227,8 +229,14 @@ namespace GameSwitch {
         public static int Probe(){
             try{
                 if(File.Exists(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"probe-virtual-neutral.txt"))){
-                    for(int attempt=0;attempt<40;attempt++){if(PadBridge.ExactlyOneNeutral())return 0;Thread.Sleep(25);}
-                    return 8;
+                    string detail="not sampled";int consecutive=0;
+                    for(int attempt=0;attempt<60;attempt++){
+                        if(PadBridge.ExactlyOneNeutral(out detail))consecutive++;else consecutive=0;
+                        if(consecutive>=3)break;
+                        Thread.Sleep(25);
+                    }
+                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"probe-result.txt"),detail+"; stable samples="+consecutive);
+                    return consecutive>=3?0:8;
                 }
                 string file=Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"probe-hid.json");
                 if(!File.Exists(file))return PadBridge.SingleXInput()<0?0:1;

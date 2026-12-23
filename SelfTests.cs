@@ -125,6 +125,8 @@ namespace GameSwitch {
                 Assert(!PadBridge.ResolveSlots(new Dictionary<int,string>{{0,"VADER"},{1,"VADER"}},"VADER",false,out physicalSlot,out virtualSlot),"ambiguous same identity rejected");
                 Assert(!PadBridge.ResolveSlots(new Dictionary<int,string>{{0,"VADER"}},"VADER",false,out physicalSlot,out virtualSlot),"missing virtual slot rejected");
                 Assert(PadBridge.ResolveSlots(new Dictionary<int,string>{{2,"VIRTUAL"}},null,true,out physicalSlot,out virtualSlot)&&physicalSlot==-1&&virtualSlot==2,"Sony bridge only local virtual XInput");
+                Assert(new PadReport{LX=-1,RY=128}.ObservedNeutral&&!new PadReport{LX=129}.ObservedNeutral&&!new PadReport{Buttons=0x1000}.ObservedNeutral&&!new PadReport{LT=1}.ObservedNeutral,"public neutral check tolerates stick rounding but never buttons or triggers");
+                Assert(System.Runtime.InteropServices.Marshal.SizeOf(typeof(PadReport))==12,"XInput and ViGEm report ABI");
                 var isolationGate=new IsolationGate();var pressed=new PadReport{Buttons=0x1000,LT=200,LX=16000};var neutral=new PadReport();
                 Assert(isolationGate.Filter(pressed).Buttons==0,"bridge waits for initial neutral");
                 Assert(isolationGate.Phase=="waiting-release"&&new PadReport().Zero&&!pressed.Zero,"initial neutral and phase");
