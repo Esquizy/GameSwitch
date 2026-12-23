@@ -13,6 +13,10 @@ namespace GameSwitch {
         struct InterfaceData {public uint Size;public Guid Class;public uint Flags;public IntPtr Reserved;}
         [StructLayout(LayoutKind.Sequential)]
         struct DeviceData {public uint Size;public Guid Class;public uint DevInst;public IntPtr Reserved;}
+        [StructLayout(LayoutKind.Sequential)]
+        struct PropertyKey {public Guid Format;public uint Id;}
+        [DllImport("setupapi.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+        static extern bool SetupDiGetDeviceProperty(IntPtr set,ref DeviceData device,ref PropertyKey key,out uint type,[Out] byte[] value,uint size,out uint required,uint flags);
         [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid guid);
         [DllImport("setupapi.dll",CharSet=CharSet.Unicode,SetLastError=true)]
         static extern IntPtr SetupDiGetClassDevs(ref Guid guid,string enumerator,IntPtr parent,uint flags);
@@ -50,22 +54,45 @@ namespace GameSwitch {
         }
         // Never climb through a Bluetooth radio to its USB adapter, or through a USB hub
         // to an unrelated parent. USB composite interfaces share the physical receiver ID.
+        static bool UsbFunction(string id){return Has(id,"&MI_")||Has(id,"&IG_");}
+        static string UsbModel(string id){
+            if(!Starts(id,@"USB\VID_")||id.Length<21||!String.Equals(id.Substring(12,5),"&PID_",StringComparison.OrdinalIgnoreCase))return null;
+            return id.Substring(0,21);
+        }
         internal static string PhysicalBase(string[] ids){
             if(ids.Any(id=>Has(id,"VIGEM")))return null;
-            string bluetooth=null;
+            string bluetooth=null,usbFunction=null;
             foreach(string id in ids){
-                if(Has(id,"VIGEM")||Starts(id,@"ROOT\")||Starts(id,@"SWD\"))return bluetooth;
+                if(Starts(id,@"ROOT\")||Starts(id,@"SWD\"))return bluetooth??usbFunction;
                 if(Starts(id,@"BTHENUM\")||Starts(id,@"BTHLEDEVICE\")||Starts(id,@"BTHLE\")){
                     if(bluetooth==null)bluetooth=id;
                     if(Starts(id,@"BTHENUM\DEV_")||Starts(id,@"BTHLE\DEV_")||Starts(id,@"BTHLEDEVICE\DEV_"))return id;
                 }
                 if(Starts(id,@"USB\")){
                     if(bluetooth!=null)return bluetooth;
-                    if(Starts(id,@"USB\VID_")&&Has(id,"&PID_")&&!Has(id,"&MI_"))return id;
-                    if(!Has(id,"&MI_"))return null;
+                    string model=UsbModel(id);
+                    if(model==null)return usbFunction;
+                    if(usbFunction!=null&&!String.Equals(UsbModel(usbFunction),model,StringComparison.OrdinalIgnoreCase))return usbFunction;
+                    if(UsbFunction(id)){if(usbFunction==null)usbFunction=id;continue;}
+                    return id;
                 }
             }
-            return bluetooth;
+            return bluetooth??usbFunction;
+        }
+        static readonly Guid SystemContainer=new Guid("00000000-0000-0000-ffff-ffffffffffff");
+        static string ContainerId(IntPtr set,ref DeviceData device){
+            var key=new PropertyKey{Format=new Guid("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c"),Id=2};
+            var value=new byte[16];uint type,size;
+            if(!SetupDiGetDeviceProperty(set,ref device,ref key,out type,value,16,out size,0)){
+                int error=Marshal.GetLastWin32Error();
+                if(error==NotFound||error==InvalidData)return null;
+                throw Fail("container ID",error);
+            }
+            if(type!=13||size!=16)throw new InvalidOperationException("Windows HID: invalid container ID.");
+            Guid id=new Guid(value);return id==Guid.Empty||id==SystemContainer?null:id.ToString("D");
+        }
+        internal static bool SameContainer(string a,string b){
+            Guid x,y;return Guid.TryParse(a,out x)&&Guid.TryParse(b,out y)&&x!=Guid.Empty&&x!=SystemContainer&&x==y;
         }
         static string[] Property(IntPtr set,ref DeviceData data,uint property){
             var buffer=new byte[65536];uint type,size;
@@ -84,8 +111,8 @@ namespace GameSwitch {
         }
         internal static string[] MatchXusb(HideDevice pad,HideDevice[] xusb){
             if(!pad.gamingDevice||String.IsNullOrEmpty(pad.baseContainerDeviceInstancePath))return new string[0];
-            return xusb.Where(x=>x.present&&!String.IsNullOrEmpty(x.deviceInstancePath)&&
-                String.Equals(x.baseContainerDeviceInstancePath,pad.baseContainerDeviceInstancePath,StringComparison.OrdinalIgnoreCase)&&
+            return xusb.Where(x=>x.present&&x.gamingDevice&&!String.IsNullOrEmpty(x.deviceInstancePath)&&
+                (String.Equals(x.baseContainerDeviceInstancePath,pad.baseContainerDeviceInstancePath,StringComparison.OrdinalIgnoreCase)||SameContainer(x.nativeContainerId,pad.nativeContainerId))&&
                 (Starts(x.deviceInstancePath,@"USB\")||Starts(x.deviceInstancePath,@"HID\"))&&!Has(x.deviceInstancePath,"VIGEM"))
                 .Select(x=>x.deviceInstancePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
@@ -94,9 +121,10 @@ namespace GameSwitch {
             var hid=ReadInterfaces(guid,false);
             var xusb=ReadInterfaces(new Guid("ec87f1e3-c13b-4100-b5f7-8b84d54260cb"),true).SelectMany(g=>g.devices).ToArray();
             PadDiagnostics.Event("native XUSB inventory interfaces="+xusb.Length);
+            foreach(var x in xusb)PadDiagnostics.Event("native XUSB id="+x.deviceInstancePath+" base="+x.baseContainerDeviceInstancePath+" container="+x.nativeContainerId+" physical="+x.gamingDevice);
             foreach(var d in hid.SelectMany(g=>g.devices).Where(d=>d.gamingDevice)){
                 d.nativeXusbPaths=MatchXusb(d,xusb);
-                PadDiagnostics.Event("native controller HID="+d.deviceInstancePath+" base="+d.baseContainerDeviceInstancePath+" XUSB="+String.Join(" | ",d.nativeXusbPaths));
+                PadDiagnostics.Event("native controller HID="+d.deviceInstancePath+" base="+d.baseContainerDeviceInstancePath+" container="+d.nativeContainerId+" XUSB="+String.Join(" | ",d.nativeXusbPaths));
             }
             return hid;
         }
@@ -123,13 +151,14 @@ namespace GameSwitch {
                         string link=Marshal.PtrToStringUni(IntPtr.Add(detail,4));
                         if(String.IsNullOrEmpty(link))throw new InvalidOperationException("Windows HID: empty device interface.");
                         string[] chain=Ancestors(dev.DevInst);
-                        string id=chain[0],baseId=PhysicalBase(chain);
+                        string id=chain[0],baseId=PhysicalBase(chain),container=ContainerId(set,ref dev);
                         bool game=xusb||IsGaming(Property(set,ref dev,1)); // SPDRP_HARDWAREID, not localized descriptions
                         if(!xusb&&game&&baseId==null&&!chain.Any(x=>Has(x,"VIGEM")))throw new InvalidOperationException("Windows HID: не удалось однозначно определить физический контейнер геймпада.");
+                        if(game)PadDiagnostics.Event("native "+(xusb?"XUSB":"HID")+" ancestry: "+String.Join(" > ",chain));
                         string name=Property(set,ref dev,12).FirstOrDefault()??Property(set,ref dev,0).FirstOrDefault()??id;
                         rows.Add(new HideContainer{friendlyName=name,devices=new[]{new HideDevice{
                             present=true,gamingDevice=game&&baseId!=null,deviceInstancePath=id,
-                            baseContainerDeviceInstancePath=baseId,symbolicLink=link}}});
+                            baseContainerDeviceInstancePath=baseId,nativeContainerId=container,symbolicLink=link}}});
                     }finally{Marshal.FreeHGlobal(detail);}
                 }
             }finally{SetupDiDestroyDeviceInfoList(set);}

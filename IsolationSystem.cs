@@ -16,7 +16,7 @@ namespace GameSwitch {
     public sealed class HideDevice {
         public bool present {get;set;} public bool gamingDevice {get;set;}
         public string deviceInstancePath {get;set;} public string baseContainerDeviceInstancePath {get;set;}
-        public string[] nativeXusbPaths {get;set;} public string xusbDeviceInstancePath {get;set;} public string usage {get;set;} public string symbolicLink {get;set;}
+        public string nativeContainerId {get;set;} public string[] nativeXusbPaths {get;set;} public string xusbDeviceInstancePath {get;set;} public string usage {get;set;} public string symbolicLink {get;set;}
     }
     public sealed class HideContainer {
         public string friendlyName {get;set;} public HideDevice[] devices {get;set;}
@@ -87,7 +87,7 @@ namespace GameSwitch {
             foreach(var x in selected){
                 var d=x.Device;ids.Add(d.deviceInstancePath);
                 if(DeviceId(d.baseContainerDeviceInstancePath,"USB\\")){
-                    var other=rows.Where(r=>Same(r.Device.baseContainerDeviceInstancePath,d.baseContainerDeviceInstancePath)&&!r.Device.gamingDevice);
+                    var other=rows.Where(r=>(Same(r.Device.baseContainerDeviceInstancePath,d.baseContainerDeviceInstancePath)||NativeHidInventory.SameContainer(r.Device.nativeContainerId,d.nativeContainerId))&&!r.Device.gamingDevice);
                     // A shared keyboard/mouse or unknown non-game HID must never be blocked at USB parent level.
                     if(other.Any())throw new InvalidOperationException("Геймпад использует общий USB-контейнер с другим HID-устройством. Безопасное скрытие невозможно.");
                     ids.Add(d.baseContainerDeviceInstancePath);

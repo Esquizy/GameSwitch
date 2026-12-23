@@ -74,6 +74,15 @@ namespace GameSwitch {
                 Assert(NativeHidInventory.IsGaming(new[]{"HID_DEVICE_UP:0001_U:0005"})&&NativeHidInventory.IsGaming(new[]{"HID_DEVICE_UP:0001_U:0004"})&&!NativeHidInventory.IsGaming(new[]{"HID_DEVICE_SYSTEM_KEYBOARD","HID_DEVICE_UP:000C_U:0001"}),"native HID usage classification independent of locale");
                 var usbBase=@"USB\VID_1234&PID_5678\1";
                 Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_1234&PID_5678&MI_00\1",@"USB\VID_1234&PID_5678&MI_00\1",usbBase,@"USB\VID_FFFF&PID_FFFF\HUB"})==usbBase,"native composite receiver grouping");
+                var vaderBase=@"USB\VID_37D7&PID_2401\RECEIVER";
+                var vaderFunction=@"USB\VID_37D7&PID_2401&IG_00\INSTANCE";
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_37D7&PID_2401&IG_00\HID",vaderFunction,vaderBase})==vaderBase,"Vader IG function is not physical USB receiver");
+                Assert(NativeHidInventory.PhysicalBase(new[]{vaderFunction,@"USB\VID_1111&PID_2222\HUB"})==vaderFunction,"never climb to a different USB hub");
+                string container="12345678-9abc-4def-8123-456789abcdef";
+                var gameNode=new HideDevice{present=true,gamingDevice=true,baseContainerDeviceInstancePath=vaderFunction,nativeContainerId=container};
+                var xusbNode=new HideDevice{present=true,gamingDevice=true,deviceInstancePath=vaderBase,baseContainerDeviceInstancePath=vaderBase,nativeContainerId=container};
+                Assert(NativeHidInventory.MatchXusb(gameNode,new[]{xusbNode}).SequenceEqual(new[]{vaderBase}),"container ID matches XUSB across separate USB function branches");
+                Assert(!NativeHidInventory.SameContainer("00000000-0000-0000-ffff-ffffffffffff","00000000-0000-0000-ffff-ffffffffffff"),"system container rejected");
                 var btBase=@"BTHENUM\DEV_123456789012\1";
                 Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_054C&PID_0CE6\1",btBase,usbBase})==btBase,"Bluetooth controller never hides USB radio");
                 Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_045E&PID_028E\1",@"ROOT\VIGEMBUS\0000"})==null,"native virtual pad excluded");
@@ -81,8 +90,8 @@ namespace GameSwitch {
                 var candidate=IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(onePad));
                 var xusbId=@"USB\VID_1234&PID_5678&MI_00\1";
                 var matchedXusb=NativeHidInventory.MatchXusb(onePad[0].devices[0],new[]{
-                    new HideDevice{present=true,deviceInstancePath=xusbId,baseContainerDeviceInstancePath=usbBase},
-                    new HideDevice{present=true,deviceInstancePath=@"USB\VID_1234&PID_5678&MI_00\2",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\2"},
+                    new HideDevice{present=true,gamingDevice=true,deviceInstancePath=xusbId,baseContainerDeviceInstancePath=usbBase},
+                    new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"USB\VID_1234&PID_5678&MI_00\2",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\2"},
                     new HideDevice{present=false,deviceInstancePath=@"USB\VID_1234&PID_5678&MI_01\1",baseContainerDeviceInstancePath=usbBase}});
                 Assert(matchedXusb.Length==1&&matchedXusb[0]==xusbId,"XUSB matches the exact physical receiver only");
                 onePad[0].devices[0].nativeXusbPaths=matchedXusb;
