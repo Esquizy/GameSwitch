@@ -11,9 +11,10 @@ using System.Windows.Forms;
 
 namespace GameSwitch {
     internal sealed class QuickMenu : Form {
-        readonly List<Button> buttons=new List<Button>();readonly Action<int> chooseAction;int selected;bool choosing;
-        public QuickMenu(string[] labels,Action<int> action,string heading="Быстрое меню"){
-            chooseAction=action;
+        readonly List<Button> buttons=new List<Button>();readonly Action<int> chooseAction;int selected;bool choosing;readonly bool passive;
+        protected override bool ShowWithoutActivation {get{return passive;}}
+        public QuickMenu(string[] labels,Action<int> action,string heading="Быстрое меню",bool passive=false){
+            chooseAction=action;this.passive=passive;
             Text="GameSwitch · Быстрое меню";BackColor=Theme.Bg;ForeColor=Theme.Ink;Font=Theme.Font(12);FormBorderStyle=FormBorderStyle.None;TopMost=true;ShowInTaskbar=false;KeyPreview=true;
             var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(23),FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
             flow.Controls.Add(Theme.Label(heading,22,true));flow.Controls.Add(Theme.Label("↑ ↓  Выбор   ·   A / ×  ОК   ·   B / ○  Назад",10,false,Theme.Sub));
@@ -23,7 +24,7 @@ namespace GameSwitch {
         }
         // Controller commands must work even when Windows denies keyboard focus.
         void Choose(int index){if(choosing||IsDisposed||Disposing)return;choosing=true;chooseAction(index);Close();}
-        void Highlight(){for(int i=0;i<buttons.Count;i++){buttons[i].BackColor=i==selected?Theme.Accent:Theme.Panel;buttons[i].ForeColor=i==selected?Theme.Bg:Theme.Ink;}buttons[selected].Focus();}
+        void Highlight(){for(int i=0;i<buttons.Count;i++){buttons[i].BackColor=i==selected?Theme.Accent:Theme.Panel;buttons[i].ForeColor=i==selected?Theme.Bg:Theme.Ink;}if(!passive)buttons[selected].Focus();}
         public void Navigate(int n){if(IsDisposed)return;if(n==4){Close();return;}if(n==3){Choose(selected);return;}selected=(selected+(n==1?-1:1)+buttons.Count)%buttons.Count;Highlight();}
     }
     internal sealed class ProfileBackup {
@@ -101,6 +102,7 @@ namespace GameSwitch {
         }
         void ClosingChoice(object sender,FormClosingEventArgs e){
             if(e.CloseReason!=CloseReason.UserClosing||exit)return;
+            if(isolationPreparing){e.Cancel=true;return;}
             if(busy){e.Cancel=true;return;}
             int choice=cfg.CloseAction;
             if(choice==0){
@@ -234,17 +236,23 @@ namespace GameSwitch {
             if(busy||menuTransition||IsDisposed)return;
             menuTransition=true;
             try{
+                if(VersionInfo.IsDev&&cfg.PadEnabled&&controllers!=null&&controllers.HasGamepad){
+                    if(!await EnsureIsolation(true)){PadDiagnostics.Event("menu refused: bridge unavailable");Report("Быстрое меню: перехват геймпада не готов.",true);menuTransition=false;return;}
+                }
+                bool protectedMenu=VersionInfo.IsDev&&bridge!=null;
+                if(protectedMenu&&!MuteIsolation(true)){PadDiagnostics.Event("menu refused: neutral verification failed");StopIsolation();Report("Не удалось заблокировать ввод геймпада.",true);menuTransition=false;return;}
+                PadDiagnostics.Event("menu opening: protected="+protectedMenu+" controller="+(controllers!=null&&controllers.HasGamepad));
                 IntPtr original=GetForegroundWindow();
                 int choice=-1;
-                var popup=new QuickMenu(names,i=>choice=i,heading);quickMenu=popup;
+                var popup=new QuickMenu(names,i=>choice=i,heading,protectedMenu);quickMenu=popup;
                 // Place it on the foreground app's display, even if it is not primary.
                 if(original!=IntPtr.Zero){
                     var area=Screen.FromHandle(original).WorkingArea;
                     popup.Location=new Point(area.Left+(area.Width-popup.Width)/2,area.Top+(area.Height-popup.Height)/2);
                 }
-                MuteIsolation(true);if(controllers!=null)controllers.ResetMenu();
+                if(controllers!=null)controllers.ResetMenu();
                 popup.FormClosed+=(sender,args)=>{
-                    quickMenu=null;menuTransition=true;MuteIsolation(false);
+                    quickMenu=null;menuTransition=true;MuteIsolation(false);PadDiagnostics.Event("menu closed; awaiting release");
                     if(controllers!=null){controllers.StopMenu();controllers.Reset();}
                     Store.Log("Quick menu closed: choice="+choice+" emergency="+emergencyQueued);
                     if(IsDisposed){menuTransition=false;return;}
@@ -259,7 +267,7 @@ namespace GameSwitch {
                     }));
                 };
                 menuTransition=false;popup.Show();
-                await FocusQuickMenu(popup,original);
+                if(!protectedMenu)await FocusQuickMenu(popup,original);
             }catch(Exception ex){menuTransition=false;MuteIsolation(false);if(controllers!=null)controllers.StopMenu();Store.Log("Quick menu: "+ex);Report("Не удалось открыть быстрое меню: "+ex.Message,true);if(emergencyQueued){emergencyQueued=false;RunMode(0,true);}}
         }
         async void ShowQuickMenu(){

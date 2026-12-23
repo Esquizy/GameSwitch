@@ -210,6 +210,7 @@ namespace GameSwitch {
                     else if(pc==null||tv==null)BeginInvoke(new Action(()=>QuickSetup()));
                 }catch(Exception ex){Report(ex.Message,true);}
             };
+            FormClosing+=(s,e)=>{if(isolationPreparing&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
             FormClosing+=ClosingChoice;
             FormClosed+=(s,e)=>{if(holiday!=null)holiday.Dispose();refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}StopIsolation();if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
             Resize+=(s,e)=>{UpdateFramePadding();if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
@@ -532,8 +533,9 @@ namespace GameSwitch {
         void PollPads(){
             if(controllers==null||IsDisposed)return;
             try{
-                if(bridge!=null&&bridge.Failure!=null){string error=bridge.Failure;StopIsolation();Report("Изоляция отключена: "+error,true);}
+                if(bridge!=null&&bridge.Failure!=null){string error=bridge.Failure;if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();StopIsolation();autoAttempted=true;PadDiagnostics.Event("bridge disconnected: "+error);Report("Перехват отключён: "+error,true);}
                 controllers.Poll();if(testingController)return;
+                PollAutomaticIsolation();if(isolationPreparing)return;
                 if(padStatus!=null&&settings.Visible)padStatus.Text=String.IsNullOrEmpty(controllers.LiveButtons)?(padLearn>=0?"Ожидаем комбинацию…":controllers.Status):controllers.LiveButtons;
                 if(padLearn>=0){
                     if(DateTime.UtcNow>learnUntil){padLearn=-1;UpdatePadButtons();Report("Назначение отменено.");return;}
@@ -545,7 +547,7 @@ namespace GameSwitch {
                 }
                 if(!cfg.PadEnabled){controllers.Reset();return;}
                 if(busy||menuTransition){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
-                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(nav!=0){if(VersionInfo.IsDev)Store.Log("Quick menu input="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
+                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(VersionInfo.IsDev&&bridge==null)return;if(nav!=0){if(VersionInfo.IsDev)PadDiagnostics.Event("menu navigation="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
                 if(fields.Any(f=>f.Focused)){controllers.Reset();return;}
                 int action=controllers.Action(cfg.Pads,cfg.PadHoldMs);
                 if(action>=0){DispatchPadAction(action);return;}
@@ -554,7 +556,7 @@ namespace GameSwitch {
             }catch(Exception ex){Store.Log("Controller poll: "+ex.Message);}
         }
         void DispatchPadAction(int action){
-            if(VersionInfo.IsDev)Store.Log("Hotkey gamepad action #"+action);
+            if(VersionInfo.IsDev)PadDiagnostics.Event("hotkey action="+action+" buttons="+controllers.LiveButtons);
             controllers.Reset();if(action<3)RunMode(action,false);else if(action==3)ToggleAudio();else if(action==4)SmartSwitch();else if(action==5)Emergency();else if(action==6)ShowQuickMenu();else if(action==7)RunMode(3,false);
         }
         void SmartSwitch(){

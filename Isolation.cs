@@ -5,11 +5,26 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 
 namespace GameSwitch {
+    internal static class PadDiagnostics {
+        static readonly object Sync=new object();
+        static readonly Queue<string> Lines=new Queue<string>();
+        public static void Record(string line){
+            if(!VersionInfo.IsDev)return;
+            lock(Sync){Lines.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff")+" "+line);while(Lines.Count>1800)Lines.Dequeue();}
+        }
+        public static void Event(string line){Record(line);if(VersionInfo.IsDev)Store.Log("Pad isolation: "+line);}
+        public static string Snapshot(){lock(Sync)return String.Join(Environment.NewLine,Lines.ToArray());}
+    }
     [StructLayout(LayoutKind.Sequential)] internal struct PadReport {
         public ushort Buttons; public byte LT,RT; public short LX,LY,RX,RY;
         public bool Neutral {get{return Buttons==0&&LT<20&&RT<20&&Math.Abs((int)LX)<8000&&Math.Abs((int)LY)<8000&&Math.Abs((int)RX)<8000&&Math.Abs((int)RY)<8000;}}
+        public bool Zero {get{return Buttons==0&&LT==0&&RT==0&&LX==0&&LY==0&&RX==0&&RY==0;}}
+        public string Summary(){return String.Format("buttons={0:X4} LT={1} RT={2} LX={3} LY={4} RX={5} RY={6}",Buttons,LT,RT,LX,LY,RX,RY);}
         static short Axis(byte b,bool invert){int v=(b-128)*256;return (short)Math.Max(-32768,Math.Min(32767,invert?-v:v));}
         public static bool Sony(string device,byte[] b,out PadReport r){
             r=new PadReport();if(b==null||b.Length<10)return false;
@@ -36,6 +51,7 @@ namespace GameSwitch {
     }
     internal sealed class IsolationGate {
         bool muted,awaitNeutral=true;
+        public string Phase {get{return muted?"menu-muted":awaitNeutral?"waiting-release":"forwarding";}}
         public void SetMuted(bool value){muted=value;awaitNeutral=true;}
         public PadReport Filter(PadReport input){
             if(muted)return new PadReport();
@@ -94,6 +110,7 @@ namespace GameSwitch {
         readonly object sync=new object();readonly IsolationGate gate=new IsolationGate();
         VirtualPad pad;Thread worker;bool stop;string failure;
         readonly int physical;readonly IntPtr sony;PadReport latest;long last;
+        string priorPhase,priorIn,priorOut;ushort priorButtons;long priorSample;bool reportedFailure;
         public static int SingleXInput(){int slot=-1;for(uint i=0;i<4;i++){XState x;if(XInputGetState(i,out x)==0){if(slot>=0)throw new InvalidOperationException("Оставьте подключённым только один физический XInput-геймпад.");slot=(int)i;}}return slot;}
         public int VirtualSlot {get{return pad.Slot;}}
         public string Failure {get{lock(sync)return failure;}}
@@ -101,11 +118,30 @@ namespace GameSwitch {
             if(slot<0&&sonyHandle==IntPtr.Zero)throw new InvalidOperationException("Нажмите кнопку на подключённом геймпаде и повторите.");
             physical=slot;sony=sonyHandle;latest=report;last=Stopwatch.GetTimestamp();
             pad=new VirtualPad();if(slot==pad.Slot){pad.Dispose();throw new InvalidOperationException("Конфликт физического и виртуального слотов.");}
+            PadDiagnostics.Event("bridge created: source="+(slot>=0?"XInput slot "+slot:"Sony HID")+" virtual slot="+pad.Slot);
             worker=new Thread(Run){IsBackground=true,Name="GameSwitch virtual pad"};worker.Start();
         }
         public void Raw(IntPtr handle,PadReport report){if(handle!=sony||physical>=0)return;lock(sync){latest=report;last=Stopwatch.GetTimestamp();}}
         public void Removed(IntPtr handle){if(physical<0&&handle==sony)lock(sync){last=0;failure="PlayStation отключён. Перезапустите изоляцию.";}}
-        public void Mute(bool yes){lock(sync){gate.SetMuted(yes);try{pad.Send(new PadReport());}catch(Exception ex){failure=ex.Message;}}}
+        public bool Mute(bool yes){
+            lock(sync){
+                gate.SetMuted(yes);
+                try{
+                    if(failure!=null)return false;
+                    if(yes){
+                        for(uint i=0;i<4;i++){XState x;if((int)i!=physical&&(int)i!=pad.Slot&&XInputGetState(i,out x)==0)throw new InvalidOperationException("Обнаружен ещё один XInput-контроллер.");}
+                    }
+                    pad.Send(new PadReport());
+                    if(yes){
+                        // Prove the virtual device actually reports neutral before opening the menu.
+                        bool verified=false;
+                        for(int i=0;i<20;i++){XState x;if(XInputGetState((uint)pad.Slot,out x)==0&&x.Report.Zero){verified=true;break;}Thread.Sleep(5);}
+                        if(!verified)throw new InvalidOperationException("Виртуальный контроллер не подтвердил нейтральное состояние.");
+                    }
+                    PadDiagnostics.Event("mute="+yes+" virtual neutral update OK; phase="+gate.Phase);return true;
+                }catch(Exception ex){failure=ex.Message;PadDiagnostics.Event("mute verification failed: "+ex.Message);return false;}
+            }
+        }
         void Run(){
             while(true){
                 lock(sync){
@@ -116,8 +152,20 @@ namespace GameSwitch {
                             if(physical>=0){XState x;if(XInputGetState((uint)physical,out x)!=0)failure="XInput отключён. Перезапустите изоляцию.";else value=x.Report;}
                             else if(last!=0&&(Stopwatch.GetTimestamp()-last)*1000.0/Stopwatch.Frequency<300)value=latest;
                         }
-                        pad.Send(failure==null?gate.Filter(value):new PadReport());
-                    }catch(Exception ex){failure=ex.Message;try{pad.Send(new PadReport());}catch{}return;}
+                        var output=failure==null?gate.Filter(value):new PadReport();
+                        pad.Send(output);
+                        string phase=failure==null?gate.Phase:"failed";
+                        if(phase!=priorPhase){priorPhase=phase;PadDiagnostics.Event("bridge phase="+phase);}
+                        if(failure!=null&&!reportedFailure){reportedFailure=true;PadDiagnostics.Event("bridge fault: "+failure);}
+                        if(VersionInfo.IsDev){
+                            long time=Stopwatch.GetTimestamp();
+                            if(value.Buttons!=priorButtons||(time-priorSample)*1000.0/Stopwatch.Frequency>=100){
+                                string inputText=value.Summary(),outputText=output.Summary();
+                                if(inputText!=priorIn||outputText!=priorOut){PadDiagnostics.Record("bridge "+phase+" IN "+inputText+" OUT "+outputText);priorIn=inputText;priorOut=outputText;}
+                                priorButtons=value.Buttons;priorSample=time;
+                            }
+                        }
+                    }catch(Exception ex){failure=ex.Message;PadDiagnostics.Event("bridge send failed: "+ex.Message);try{pad.Send(new PadReport());}catch{}return;}
                 }
                 Thread.Sleep(4);
             }
@@ -126,74 +174,116 @@ namespace GameSwitch {
     }
     internal sealed partial class MainForm {
         PadBridge bridge;IntPtr lastSony;PadReport lastSonyReport;DateTime lastSonyTime;
+        bool isolationPreparing,autoAttempted,isolationRebootRequired,isolationSettingsOpen;
+        DateTime detectedSince=DateTime.MinValue;
+        string lastIsolationStatus="Ожидание геймпада";
         void ObserveSony(IntPtr handle,string device,byte[] bytes){
             PadReport value;if(!PadReport.Sony(device,bytes,out value))return;
+            if(lastSony!=handle)PadDiagnostics.Event("Sony report: "+device+" transport="+(bytes[0]==0x11||bytes[0]==0x31?"Bluetooth":"USB/basic")+" report="+bytes[0].ToString("X2"));
             lastSony=handle;lastSonyReport=value;lastSonyTime=DateTime.UtcNow;
             if(bridge!=null)bridge.Raw(handle,value);
         }
+        bool SonyRecent {get{return lastSony!=IntPtr.Zero&&(DateTime.UtcNow-lastSonyTime).TotalSeconds<10;}}
         void StopIsolation(){
-            if(bridge!=null){var previous=bridge;bridge=null;try{previous.Dispose();}catch(Exception ex){Store.Log("Bridge dispose: "+ex);}}
+            if(bridge!=null){var previous=bridge;bridge=null;try{previous.Dispose();}catch(Exception ex){PadDiagnostics.Event("bridge dispose: "+ex.Message);}}
             if(controllers!=null)controllers.ExcludedXInputIndex=-1;
-            if(IsolationSystem.Pending)try{IsolationSystem.Restore();}catch(Exception ex){Store.Log("Isolation restore failed: "+ex);if(!IsDisposed)Report("Не удалось восстановить геймпад. Повторите в настройках изоляции.",true);}
-            Store.Log("DEV isolation stopped");
+            if(IsolationSystem.Pending)try{IsolationSystem.Restore();PadDiagnostics.Event("physical input restored");}catch(Exception ex){PadDiagnostics.Event("restore failed: "+ex.Message);if(!IsDisposed)Report("Не удалось восстановить геймпад. Повторите в настройках компонентов.",true);}
         }
-        void MuteIsolation(bool value){if(bridge!=null)bridge.Mute(value);}
+        bool MuteIsolation(bool value){return bridge!=null&&bridge.Mute(value);}
+        void PollAutomaticIsolation(){
+            if(!VersionInfo.IsDev||isolationPreparing||isolationSettingsOpen||busy||menuTransition||testingController||padLearn>=0||(quickMenu!=null&&!quickMenu.IsDisposed))return;
+            if(!cfg.PadEnabled){if(bridge!=null)StopIsolation();return;}
+            if(bridge!=null)return;
+            if(!controllers.HasGamepad){autoAttempted=false;detectedSince=DateTime.MinValue;return;}
+            if(detectedSince==DateTime.MinValue)detectedSince=DateTime.UtcNow;
+            if(autoAttempted||(DateTime.UtcNow-detectedSince).TotalSeconds<2||!IsolationSystem.Consent||isolationRebootRequired||!IsolationSystem.DriversReady||IsolationSystem.Pending)return;
+            autoAttempted=true;PrepareAutomaticIsolation();
+        }
+        async void PrepareAutomaticIsolation(){await EnsureIsolation(false);}
+        async Task<bool> EnsureIsolation(bool interactive){
+            if(!VersionInfo.IsDev)return true;
+            if(bridge!=null&&bridge.Failure==null)return true;
+            if(isolationPreparing)return false;
+            isolationPreparing=true;autoAttempted=true;
+            string stage="start";
+            try{
+                if(bridge!=null)StopIsolation();
+                if(IsolationSystem.Pending)throw new InvalidOperationException("Сначала восстановите обычное управление в настройках компонентов.");
+                if(isolationRebootRequired)throw new InvalidOperationException("Перезагрузите компьютер после установки компонентов.");
+                bool drivers=IsolationSystem.DriversReady;
+                PadDiagnostics.Event("automatic preparation: interactive="+interactive+" drivers="+drivers+" consent="+IsolationSystem.Consent);
+                if(!IsolationSystem.Consent||!drivers){
+                    if(!interactive)return false;
+                    string msg="GameSwitch будет автоматически отделять физический геймпад от игр и Steam, создавая виртуальный Xbox. Это необходимо для управления быстрым меню без двойных нажатий. Вибрация и дополнительные функции PlayStation пока не передаются. ";
+                    if(!drivers)msg+="GameSwitch установит HidHide и ViGEmBus (устаревший системный компонент), потребуется подтверждение Windows и перезагрузка. ";
+                    msg+="Продолжить?";
+                    if(MessageBox.Show(this,msg,"Подготовка управления геймпадом",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){PadDiagnostics.Event("user declined component setup");return false;}
+                    IsolationSystem.GrantConsent();
+                    if(!drivers){
+                        stage="install";Report("Устанавливаем компоненты геймпада…");
+                        await Task.Run(()=>IsolationSystem.Install());isolationRebootRequired=true;
+                        lastIsolationStatus="Требуется перезагрузка";PadDiagnostics.Event("driver setup completed; reboot required");
+                        MessageBox.Show(this,"Компоненты установлены. Перезагрузите компьютер. После этого GameSwitch подготовит управление автоматически.","GameSwitch");
+                        return false;
+                    }
+                }
+                // An existing Steam session can hold a physical device handle opened before cloaking.
+                bool steamRunning=false;foreach(var process in Process.GetProcessesByName("steam")){steamRunning=true;process.Dispose();}
+                if(steamRunning&&!interactive){lastIsolationStatus="Подготовка при следующем вызове быстрого меню";PadDiagnostics.Event("automatic preparation deferred: Steam already running; reconnect needed");return false;}
+                stage="detect";
+                var candidate=await Task.Run(()=>IsolationSystem.Detect());
+                int before=PadBridge.SingleXInput();
+                bool useSony=before<0;
+                if(useSony&&!SonyRecent)throw new InvalidOperationException("Нажмите кнопку на PlayStation-геймпаде и повторите.");
+                PadDiagnostics.Event("candidate="+candidate.Name+" interfaces="+candidate.Ids.Length+" transport="+candidate.Transport+" source="+(useSony?"Sony HID":"XInput slot "+before));
+                if(useSony){stage="preflight HID";await Task.Run(()=>IsolationSystem.VerifySonyAccess(candidate,false));}
+                stage="hide";await Task.Run(()=>IsolationSystem.Begin(candidate));
+                stage="verify";
+                try{
+                    if(steamRunning)throw new InvalidOperationException("Steam уже открыт: нужно закрыть прежние дескрипторы физического контроллера переподключением.");
+                    if(useSony)await Task.Run(()=>IsolationSystem.VerifySonyAccess(candidate,true));
+                    else await Task.Run(()=>IsolationSystem.VerifyXInputHidden());
+                }catch(Exception first){
+                    PadDiagnostics.Event("initial hide verification failed: "+first.Message);
+                    if(!interactive)throw new InvalidOperationException("Нужно переподключить геймпад. Вызовите быстрое меню для подготовки.",first);
+                    lastSony=IntPtr.Zero;
+                    if(MessageBox.Show(this,"Для применения системного фильтра переподключите радиоприёмник, кабель или Bluetooth, нажмите кнопку геймпада и подтвердите мышью. Отмена вернёт обычное управление.","Переподключение геймпада",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK){StopIsolation();return false;}
+                    var refreshed=await Task.Run(()=>IsolationSystem.Detect());
+                    if(!new HashSet<string>(candidate.Ids,StringComparer.OrdinalIgnoreCase).SetEquals(refreshed.Ids))throw new InvalidOperationException("После переподключения устройство изменилось. Повторите.");
+                    if(useSony)await Task.Run(()=>IsolationSystem.VerifySonyAccess(refreshed,true));
+                    else await Task.Run(()=>IsolationSystem.VerifyXInputHidden());
+                }
+                int physical=PadBridge.SingleXInput();IntPtr sony=IntPtr.Zero;
+                if(useSony){if(physical>=0||!SonyRecent)throw new InvalidOperationException("Физический PlayStation не обнаружен после подготовки.");sony=lastSony;}
+                else if(physical<0)throw new InvalidOperationException("Физический XInput недоступен GameSwitch.");
+                stage="bridge";
+                bridge=new PadBridge(physical,sony,lastSonyReport);controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
+                if(!bridge.Mute(false))throw new InvalidOperationException("Не удалось подготовить виртуальный контроллер.");
+                lastIsolationStatus="Готово: быстрое меню перехватывает геймпад";PadDiagnostics.Event(lastIsolationStatus);Report(lastIsolationStatus);return true;
+            }catch(Exception ex){
+                StopIsolation();lastIsolationStatus="Не готово: "+ex.Message;PadDiagnostics.Event("preparation failed at "+stage+": "+ex.Message);
+                if(!IsDisposed){Report(lastIsolationStatus,true);if(interactive)MessageBox.Show(this,lastIsolationStatus+"\n\nМеню не примет нажатия геймпада без подтверждённой изоляции. Экспортируйте диагностику из настроек.","GameSwitch",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+                return false;
+            }finally{isolationPreparing=false;}
+        }
         void ShowIsolationSettings(){
-            if(!VersionInfo.IsDev||busy||controllers==null)return;
-            using(var f=new Form{Text="GameSwitch · Изоляция DEV",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(650,445),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=Theme.Bg,ForeColor=Theme.Ink}){
+            if(!VersionInfo.IsDev||busy||isolationPreparing)return;
+            using(var f=new Form{Text="GameSwitch · Компоненты геймпада",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(650,320),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=Theme.Bg,ForeColor=Theme.Ink}){
                 var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(20),AutoScroll=true};f.Controls.Add(flow);
-                flow.Controls.Add(Theme.Label("Изоляция геймпада",18,true));
-                var desc=Theme.Label("Быстрое меню управляет режимами, не передавая нажатия в Steam. Все системные компоненты настраиваются здесь; обычные режимы работают и без них.",10);desc.MaximumSize=new Size(590,0);flow.Controls.Add(desc);
-                var hint=Theme.Label("DEV · Один подключённый геймпад. Первый запуск требует установки двух системных драйверов и перезагрузки. Вибрация и дополнительные функции PlayStation пока не передаются.",10,false,Theme.Warn);hint.MaximumSize=new Size(590,0);flow.Controls.Add(hint);
-                var status=Theme.Label("",10,true);status.MaximumSize=new Size(590,0);flow.Controls.Add(status);
-                var start=Theme.Button("Включить изоляцию",true);start.Width=260;flow.Controls.Add(start);
-                var end=Theme.Button("Выключить / восстановить");end.Width=260;flow.Controls.Add(end);
-                var remove=Theme.Button("Удалить установленные компоненты");remove.Width=325;flow.Controls.Add(remove);
+                flow.Controls.Add(Theme.Label("Компоненты геймпада",18,true));
+                var desc=Theme.Label("Перехват теперь автоматический. При первом вызове быстрого меню программа предложит установить необходимые системные компоненты. Отдельно включать изоляцию не нужно.",10);desc.MaximumSize=new Size(590,0);flow.Controls.Add(desc);
+                var status=Theme.Label(lastIsolationStatus,10,true);status.MaximumSize=new Size(590,0);flow.Controls.Add(status);
+                var restore=Theme.Button("Аварийно восстановить управление");restore.Width=330;restore.Click+=(s,e)=>{if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();StopIsolation();autoAttempted=true;lastIsolationStatus="Обычное управление восстановлено";status.Text=lastIsolationStatus;};flow.Controls.Add(restore);
+                var remove=Theme.Button("Удалить установленные компоненты");remove.Width=330;remove.Enabled=IsolationSystem.OwnDrivers&&bridge==null&&!IsolationSystem.Pending;flow.Controls.Add(remove);
                 var close=Theme.Button("Закрыть");close.Width=150;close.Click+=(s,e)=>f.Close();flow.Controls.Add(close);
-                bool working=false,reboot=false;
-                Action refreshStatus=()=>{
-                    if(!working)status.Text=bridge!=null?bridge.Failure??"Изоляция включена":IsolationSystem.Pending?"Требуется восстановление":reboot?"Перезагрузите компьютер":IsolationSystem.DriversReady?"Изоляция выключена":"Компоненты ещё не установлены";
-                    start.Text=IsolationSystem.DriversReady?"Включить изоляцию":"Установить компоненты";
-                    start.Enabled=!working&&!reboot&&bridge==null&&!IsolationSystem.Pending;
-                    end.Enabled=!working&&(bridge!=null||IsolationSystem.Pending);
-                    remove.Enabled=!working&&!reboot&&bridge==null&&!IsolationSystem.Pending&&IsolationSystem.OwnDrivers;
-                    close.Enabled=!working;
-                };
-                f.FormClosing+=(s,e)=>{if(working)e.Cancel=true;};
-                start.Click+=async(s,e)=>{
-                    working=true;refreshStatus();
-                    try{
-                        if(!IsolationSystem.DriversReady){
-                            if(MessageBox.Show(f,"Для изоляции GameSwitch установит два подписанных системных компонента: HidHide 1.5.230 и ViGEmBus 1.22.0 (проект больше не поддерживается). Потребуются права администратора и перезагрузка. Продолжить?","Установка компонентов",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-                            status.Text="Загрузка и установка системных компонентов…";
-                            await System.Threading.Tasks.Task.Run(()=>IsolationSystem.Install());reboot=true;
-                            MessageBox.Show(f,"Перезагрузите компьютер, затем откройте GameSwitch и включите изоляцию. Настраивать сторонние программы не нужно.","GameSwitch");
-                            return;
-                        }
-                        status.Text="Поиск физического геймпада…";
-                        var candidate=await System.Threading.Tasks.Task.Run(()=>IsolationSystem.Detect());
-                        int before=PadBridge.SingleXInput();
-                        if(before<0&&(lastSony==IntPtr.Zero||(DateTime.UtcNow-lastSonyTime).TotalSeconds>=10))throw new InvalidOperationException("Нажмите кнопку на геймпаде и повторите.");
-                        if(MessageBox.Show(f,"Обнаружен: "+candidate.Name+"\n\nGameSwitch временно скроет этот контроллер от других приложений и создаст виртуальный. Продолжить?","Изоляция геймпада",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-                        status.Text="Настройка изоляции…";await System.Threading.Tasks.Task.Run(()=>IsolationSystem.Begin(candidate));
-                        lastSony=IntPtr.Zero;
-                        if(MessageBox.Show(f,"Переподключите радиоприёмник или кабель геймпада (для Bluetooth — отключите и подключите геймпад). Нажмите любую кнопку на нём, затем нажмите OK мышью. Отмена вернёт обычное управление.","Переподключите геймпад",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK){StopIsolation();return;}
-                        int physical=PadBridge.SingleXInput();IntPtr sony=IntPtr.Zero;
-                        if(physical<0&&(DateTime.UtcNow-lastSonyTime).TotalSeconds<10)sony=lastSony;
-                        if(before>=0){if(physical<0)throw new InvalidOperationException("Физический XInput не обнаружен после переподключения.");status.Text="Проверка скрытия физического контроллера…";await System.Threading.Tasks.Task.Run(()=>IsolationSystem.VerifyXInputHidden());}
-                        bridge=new PadBridge(physical,sony,lastSonyReport);controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
-                        Store.Log("DEV managed isolation enabled; virtual slot "+bridge.VirtualSlot+" physical "+physical);
-                    }catch(Exception ex){StopIsolation();Store.Log("DEV managed isolation failed: "+ex);MessageBox.Show(f,ex.Message,"Изоляция DEV",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
-                    finally{working=false;refreshStatus();}
-                };
-                end.Click+=(s,e)=>{StopIsolation();refreshStatus();};
+                bool working=false;f.FormClosing+=(s,e)=>{if(working)e.Cancel=true;};
                 remove.Click+=async(s,e)=>{
-                    if(MessageBox.Show(f,"Удалить только системные компоненты, установленные GameSwitch? Другие приложения могут также использовать эти драйверы. Может понадобиться перезагрузка.","Удаление компонентов",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
-                    working=true;refreshStatus();status.Text="Удаление компонентов…";
-                    try{await System.Threading.Tasks.Task.Run(()=>IsolationSystem.RemoveInstalled());reboot=true;MessageBox.Show(f,"Удаление завершено. Перезагрузите компьютер.","GameSwitch");}catch(Exception ex){MessageBox.Show(f,ex.Message,"GameSwitch",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
-                    finally{working=false;refreshStatus();}
+                    if(MessageBox.Show(f,"Удалить только компоненты, установленные GameSwitch? Другие приложения могут их использовать.","Удаление",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                    working=true;isolationPreparing=true;remove.Enabled=false;restore.Enabled=false;close.Enabled=false;
+                    try{await Task.Run(()=>IsolationSystem.RemoveInstalled());IsolationSystem.RevokeConsent();isolationRebootRequired=true;status.Text="Компоненты удалены. Перезагрузите компьютер.";}catch(Exception ex){status.Text=ex.Message;PadDiagnostics.Event("remove failed: "+ex.Message);}
+                    finally{working=false;isolationPreparing=false;restore.Enabled=true;close.Enabled=true;}
                 };
-                using(var t=new System.Windows.Forms.Timer{Interval=500}){t.Tick+=(s,e)=>refreshStatus();refreshStatus();t.Start();f.ShowDialog(this);}
+                isolationSettingsOpen=true;try{f.ShowDialog(this);}finally{isolationSettingsOpen=false;}
             }
         }
     }

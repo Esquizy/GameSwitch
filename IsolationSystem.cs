@@ -9,18 +9,20 @@ using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace GameSwitch {
     public sealed class HideDevice {
         public bool present {get;set;} public bool gamingDevice {get;set;}
         public string deviceInstancePath {get;set;} public string baseContainerDeviceInstancePath {get;set;}
-        public string xusbDeviceInstancePath {get;set;} public string usage {get;set;}
+        public string xusbDeviceInstancePath {get;set;} public string usage {get;set;} public string symbolicLink {get;set;}
     }
     public sealed class HideContainer {
         public string friendlyName {get;set;} public HideDevice[] devices {get;set;}
     }
     internal sealed class HideCandidate {
-        public string Name; public string[] Ids;
+        public string Name; public string[] Ids; public string[] Links; public string Transport;
     }
     public sealed class HideJournal {
         public string Token {get;set;} public string App {get;set;} public bool AddApp {get;set;} public string[] Ids {get;set;}
@@ -30,6 +32,10 @@ namespace GameSwitch {
         static readonly string Journal=Path.Combine(Root,"isolation-recovery.json");
         static string Cli {get{string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Nefarius Software Solutions","HidHide");string modern=Path.Combine(dir,"HidHideCLI.exe");return File.Exists(modern)?modern:Path.Combine(dir,"x64","HidHideCLI.exe");}}
         public static bool Pending {get{return File.Exists(Journal);}}
+        static string ConsentFile {get{return Path.Combine(Root,"auto-isolation-consent-v1.txt");}}
+        public static bool Consent {get{return File.Exists(ConsentFile);}}
+        public static void GrantConsent(){Directory.CreateDirectory(Root);File.WriteAllText(ConsentFile,"approved");}
+        public static void RevokeConsent(){if(File.Exists(ConsentFile))File.Delete(ConsentFile);}
         static string Mark(string name){return Path.Combine(Root,"isolation-installed-"+name+".txt");}
         static bool ServiceExists(string name){using(var k=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+name))return k!=null;}
         public static bool DriversReady {get{return File.Exists(Cli)&&ServiceExists("HidHide")&&ServiceExists("ViGEmBus");}}
@@ -77,7 +83,7 @@ namespace GameSwitch {
                 }
                 if(DeviceId(d.xusbDeviceInstancePath,"USB\\")||DeviceId(d.xusbDeviceInstancePath,"HID\\"))ids.Add(d.xusbDeviceInstancePath);
             }
-            return new HideCandidate{Name=selected.First().Name??"Геймпад",Ids=ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()};
+            return new HideCandidate{Name=selected.First().Name??"Геймпад",Ids=ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),Links=selected.Select(x=>x.Device.symbolicLink).Where(x=>!String.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),Transport=selected.Any(x=>DeviceId(x.Device.baseContainerDeviceInstancePath,"USB\\"))?"USB/радиоприёмник":"Bluetooth/HID"};
         }
         public static HideCandidate Detect(){return Candidate(Run("--dev-all"));}
         static string[] Hidden(){return Entries(Run("--dev-list"),"--dev-hide");}
@@ -153,18 +159,43 @@ namespace GameSwitch {
                 }
             }finally{try{Directory.Delete(work,true);}catch{}}
         }
-        public static void VerifyXInputHidden(){
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+        static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+        public sealed class HidProbeRequest {public string[] Links {get;set;} public bool Hidden {get;set;}}
+        public static void VerifySonyAccess(HideCandidate candidate,bool hidden){
+            if(candidate.Links==null||candidate.Links.Length==0)throw new InvalidOperationException("Не найден интерфейс HID для проверки PlayStation.");
+            VerifyProbe(new HidProbeRequest{Links=candidate.Links,Hidden=hidden});
+        }
+        public static void VerifyXInputHidden(){VerifyProbe(null);}
+        static void VerifyProbe(HidProbeRequest request){
             Directory.CreateDirectory(Root);var dir=Path.Combine(Root,"probe-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
             try{
                 string exe=Path.Combine(dir,"GameSwitch-probe.exe");File.Copy(Application.ExecutablePath,exe);
+                if(request!=null)File.WriteAllText(Path.Combine(dir,"probe-hid.json"),new JavaScriptSerializer().Serialize(request));
                 using(var p=Process.Start(new ProcessStartInfo(exe,"--isolation-probe"){UseShellExecute=false,CreateNoWindow=true})){
                     if(p==null)throw new InvalidOperationException("Не удалось проверить изоляцию.");
                     if(!p.WaitForExit(10000)){try{p.Kill();}catch{}throw new TimeoutException("Проверка изоляции не ответила.");}
-                    if(p.ExitCode!=0)throw new InvalidOperationException("Физический XInput всё ещё виден обычным приложениям. Изоляция отменена.");
+                    PadDiagnostics.Event("independent probe "+(request==null?"XInput hidden":"HID hidden="+request.Hidden)+" exit="+p.ExitCode);
+                    if(p.ExitCode!=0)throw new InvalidOperationException(request==null?"Физический XInput всё ещё виден обычным приложениям. Изоляция отменена.":"Проверка доступа к физическому HID не пройдена. Код: "+p.ExitCode);
                 }
             }finally{try{Directory.Delete(dir,true);}catch{}}
         }
-        public static int Probe(){try{return PadBridge.SingleXInput()<0?0:1;}catch{return 2;}}
+        public static int Probe(){
+            try{
+                string file=Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"probe-hid.json");
+                if(!File.Exists(file))return PadBridge.SingleXInput()<0?0:1;
+                var r=new JavaScriptSerializer().Deserialize<HidProbeRequest>(File.ReadAllText(file));
+                if(r==null||r.Links==null||r.Links.Length==0||r.Links.Length>32)return 3;
+                foreach(string link in r.Links){
+                    if(String.IsNullOrEmpty(link)||!link.StartsWith(@"\\?\HID#",StringComparison.OrdinalIgnoreCase))return 4;
+                    using(var h=CreateFile(link,0x80000000,3,IntPtr.Zero,3,0,IntPtr.Zero)){
+                        int error=Marshal.GetLastWin32Error();
+                        if(r.Hidden){if(!h.IsInvalid)return 5;if(error!=5)return 6;}
+                        else if(h.IsInvalid)return 7;
+                    }
+                }return 0;
+            }catch{return 2;}
+        }
         public static void Install(){
             if(!ServiceExists("ViGEmBus"))Setup("ViGEmBus","https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe","89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A");
             if(!ServiceExists("HidHide")&&!File.Exists(Cli))Setup("HidHide","https://github.com/nefarius/HidHide/releases/download/v1.5.230.0/HidHide_1.5.230_x64.exe","F4BBBCB82E6258641B887C74BC81C4C5F66E4AA811808DFC304347687B7605F6");

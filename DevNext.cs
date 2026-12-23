@@ -88,8 +88,8 @@ namespace GameSwitch {
         void AddDevDiagnostics(){
             if(!VersionInfo.IsDev)return;
             var gamepad=Theme.Button("Тестирование геймпада");gamepad.Width=275;gamepad.Click+=(s,e)=>ShowControllerTest();settingsFlow.Controls.Add(gamepad);
-            var isolation=Theme.Button("Изоляция геймпада (DEV)");isolation.Width=275;isolation.Click+=(s,e)=>ShowIsolationSettings();settingsFlow.Controls.Add(isolation);
-            var export=Theme.Button("Экспорт логов DEV");export.Width=235;export.Click+=(s,e)=>ExportLogs();settingsFlow.Controls.Add(export);
+            var isolation=Theme.Button("Компоненты геймпада");isolation.Width=275;isolation.Click+=(s,e)=>ShowIsolationSettings();settingsFlow.Controls.Add(isolation);
+            var export=Theme.Button("Экспорт диагностики");export.Width=235;export.Click+=(s,e)=>ExportLogs();settingsFlow.Controls.Add(export);
             var bring=Theme.Button("Вывести игру на передний план");bring.Width=330;bring.Click+=(s,e)=>BringGameForward();settingsFlow.Controls.Add(bring);
         }
         void ExportLogs(){
@@ -98,6 +98,7 @@ namespace GameSwitch {
                     if(dialog.ShowDialog(this)!=DialogResult.OK)return;
                     var sb=new StringBuilder("GameSwitch "+VersionInfo.Display+"\r\nWindows "+Environment.OSVersion+"\r\n");
                     foreach(string name in new[]{"GameSwitch.log.old","GameSwitch.log"}){string path=Path.Combine(Store.Root,name);if(File.Exists(path))using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))using(var reader=new StreamReader(stream))sb.AppendLine(reader.ReadToEnd());}
+                    sb.AppendLine("Диагностика перехвата геймпада (последние события):\r\n"+PadDiagnostics.Snapshot());
                     if(controllers!=null)sb.AppendLine("Последний тест геймпада:\r\n"+controllers.TestTrace);
                     File.WriteAllText(dialog.FileName,sb.ToString(),Encoding.UTF8);Report("Журнал DEV экспортирован.");
                 }

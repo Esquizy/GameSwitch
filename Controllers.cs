@@ -80,6 +80,7 @@ namespace GameSwitch {
             if(!Testing||!VersionInfo.IsDev)return;if(key.StartsWith("Raw HID")){DateTime last;if(rawTimes.TryGetValue(key,out last)&&(DateTime.UtcNow-last).TotalMilliseconds<100)return;rawTimes[key]=DateTime.UtcNow;}string previous;if(testLast.TryGetValue(key,out previous)&&previous==value)return;testLast[key]=value;
             string line=DateTime.Now.ToString("HH:mm:ss.fff")+" "+key+" "+value;testLines.Add(line);if(testLines.Count>200)testLines.RemoveAt(0);Store.Log("Pad test "+line);
         }
+        public bool HasGamepad {get{return states.Values.Any(x=>MenuDevice(x.Device));}}
         public bool RawAvailable {get;private set;}
         public string Status {get;private set;}
         public ControllerInput(IntPtr hwnd){
@@ -90,6 +91,7 @@ namespace GameSwitch {
             State s;
             if(!states.TryGetValue(key,out s)){s=new State{Device=device,Name=name,Since=DateTime.UtcNow,Armed=mask==0};states.Add(key,s);s.MenuGate.Reset(mask,nav);}
             if(s.Mask!=mask){
+                if(VersionInfo.IsDev&&MenuDevice(device))PadDiagnostics.Record("physical "+device+" mask=0x"+mask.ToString("X")+" nav="+nav+" menu="+menuActive);
                 if(Testing&&s.Mask==0&&PadRemap.Single(mask))LastTestButton=new PadBinding{Device=device,Mask=mask.ToString("X",CultureInfo.InvariantCulture),Label=DescribeBinding(device,mask,name)};
                 s.Mask=mask;s.Since=DateTime.UtcNow;
             }
