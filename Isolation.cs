@@ -17,7 +17,7 @@ namespace GameSwitch {
             if(!VersionInfo.IsDev)return;
             lock(Sync){Lines.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff")+" "+line);while(Lines.Count>1800)Lines.Dequeue();}
         }
-        public static void Event(string line){Record(line);if(VersionInfo.IsDev)Store.Log("Pad isolation: "+line);}
+        public static void Event(string line){Record(line);if(VersionInfo.ControllerIsolation)Store.Log("Pad isolation: "+line);}
         public static string Snapshot(){lock(Sync)return String.Join(Environment.NewLine,Lines.ToArray());}
     }
     [StructLayout(LayoutKind.Sequential)] internal struct PadReport {
@@ -114,6 +114,16 @@ namespace GameSwitch {
             if(folder!=null)try{Directory.Delete(folder,true);}catch{}
         }
     }
+    internal sealed class InitialReconnectGate {
+        readonly DateTime deadline;
+        bool removed;
+        public InitialReconnectGate(DateTime now){deadline=now.AddSeconds(45);}
+        public bool Expired(DateTime now){return now>=deadline;}
+        public bool Ready(bool allNodesAbsent,bool controllerReady){
+            if(allNodesAbsent){removed=true;return false;}
+            return removed&&controllerReady;
+        }
+    }
     internal sealed class PadBridge : IDisposable {
         [StructLayout(LayoutKind.Sequential)] struct XState {public uint Packet;public PadReport Report;}
         [DllImport("xinput1_4.dll")] static extern uint XInputGetState(uint index,out XState state);
@@ -130,7 +140,7 @@ namespace GameSwitch {
         [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate uint GetCapabilitiesEx(uint reserved,uint index,uint flags,out XCapabilitiesEx caps);
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
         [DllImport("kernel32.dll",ExactSpelling=true)] static extern IntPtr GetProcAddress(IntPtr lib,IntPtr ordinal);
-        static string Fingerprint(int slot){
+        internal static string Fingerprint(int slot){
             IntPtr library=GetModuleHandle("xinput1_4.dll");
             IntPtr function=library==IntPtr.Zero?IntPtr.Zero:GetProcAddress(library,new IntPtr(108));
             if(function==IntPtr.Zero)return null;
@@ -281,6 +291,8 @@ namespace GameSwitch {
         HideCandidate activeCandidate,reconnectCandidate;
         string reconnectSource;
         DateTime reconnectSince=DateTime.MinValue;
+        InitialReconnectGate initialReconnect;
+        DateTime initialProbeAt=DateTime.MinValue;
         string lastIsolationStatus="Ожидание геймпада";
         void ObserveSony(IntPtr handle,string device,byte[] bytes){
             PadReport value;if(!PadReport.Sony(device,bytes,out value))return;
@@ -290,7 +302,7 @@ namespace GameSwitch {
         }
         bool SonyRecent {get{return lastSony!=IntPtr.Zero&&(DateTime.UtcNow-lastSonyTime).TotalSeconds<10;}}
         void StopIsolation(){
-            activeCandidate=reconnectCandidate=null;reconnectSource=null;reconnectSince=DateTime.MinValue;
+            activeCandidate=reconnectCandidate=null;reconnectSource=null;reconnectSince=DateTime.MinValue;initialReconnect=null;initialProbeAt=DateTime.MinValue;
             if(bridge!=null){var previous=bridge;bridge=null;try{previous.Dispose();}catch(Exception ex){PadDiagnostics.Event("bridge dispose: "+ex.Message);}}
             if(controllers!=null)controllers.ExcludedXInputIndex=-1;
             if(IsolationSystem.Pending)try{IsolationSystem.Restore();PadDiagnostics.Event("physical input restored");}catch(Exception ex){PadDiagnostics.Event("restore failed: "+ex.Message);if(!IsDisposed)Report("Не удалось восстановить геймпад. Повторите в настройках компонентов.",true);}
@@ -343,7 +355,7 @@ namespace GameSwitch {
                 if(IsDisposed||!cfg.PadEnabled||!Object.ReferenceEquals(expected,reconnectCandidate)){next.Dispose();next=null;StopIsolation();return;}
                 bridge=next;next=null;controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
                 if(!bridge.Mute(false))throw new InvalidOperationException("Виртуальный контроллер не готов.");
-                activeCandidate=actual;reconnectCandidate=null;reconnectSource=null;reconnectSince=DateTime.MinValue;
+                activeCandidate=actual;reconnectCandidate=null;reconnectSource=null;reconnectSince=DateTime.MinValue;initialReconnect=null;initialProbeAt=DateTime.MinValue;
                 lastIsolationStatus="Геймпад подключён: перехват автоматически восстановлен";
                 PadDiagnostics.Event("reconnect succeeded");Report(lastIsolationStatus);
             }catch(Exception ex){
@@ -353,7 +365,11 @@ namespace GameSwitch {
             }finally{isolationPreparing=false;}
         }
         void PollAutomaticIsolation(){
-            if(!VersionInfo.IsDev||isolationPreparing||isolationSettingsOpen||busy||menuTransition||testingController||padLearn>=0||(quickMenu!=null&&!quickMenu.IsDisposed))return;
+            if(!VersionInfo.ControllerIsolation||isolationPreparing)return;
+            if(initialReconnect!=null&&(!cfg.PadEnabled||initialReconnect.Expired(DateTime.UtcNow))){
+                StopIsolation();autoAttempted=true;lastIsolationStatus="Подготовка отменена: обычный ввод восстановлен.";Report(lastIsolationStatus,true);return;
+            }
+            if(isolationSettingsOpen||busy||menuTransition||testingController||padLearn>=0||(quickMenu!=null&&!quickMenu.IsDisposed))return;
             if(!cfg.PadEnabled){if(bridge!=null||reconnectCandidate!=null)StopIsolation();return;}
             if(bridge!=null)return;
             if(reconnectCandidate!=null){
@@ -361,6 +377,13 @@ namespace GameSwitch {
                 // even while Steam is running; never start the initial modal setup path.
                 if(!IsolationSystem.Pending||!IsolationSystem.Consent||!IsolationSystem.DriversReady){StopIsolation();return;}
                 bool ready=controllers.HasGamepad&&(reconnectSource!=null||SonyRecent);
+                if(initialReconnect!=null){
+                    // Old handles are invalidated only when the exact game interfaces disappear.
+                    // A sleeping XInput pad alone does not prove that Steam released them.
+                    var now=DateTime.UtcNow;if(now<initialProbeAt)return;initialProbeAt=now.AddMilliseconds(200);
+                    try{ready=initialReconnect.Ready(IsolationSystem.AllNodesAbsent(reconnectCandidate),ready);}
+                    catch(Exception ex){StopIsolation();autoAttempted=true;lastIsolationStatus="Проверка переподключения: "+ex.Message;Report(lastIsolationStatus,true);return;}
+                }
                 if(!ready){reconnectSince=DateTime.MinValue;return;}
                 if(reconnectSince==DateTime.MinValue)reconnectSince=DateTime.UtcNow;
                 if((DateTime.UtcNow-reconnectSince).TotalSeconds>=2)ResumeIsolation();
@@ -392,7 +415,7 @@ namespace GameSwitch {
             return result.Task;
         }
         async Task<bool> EnsureIsolation(bool interactive){
-            if(!VersionInfo.IsDev)return true;
+            if(!VersionInfo.ControllerIsolation)return true;
             if(bridge!=null&&bridge.Failure==null)return true;
             if(isolationPreparing||reconnectCandidate!=null)return false;
             isolationPreparing=true;autoAttempted=true;
@@ -420,11 +443,12 @@ namespace GameSwitch {
                 }
                 // An existing Steam session can hold a physical device handle opened before cloaking.
                 bool steamRunning=false;foreach(var process in Process.GetProcessesByName("steam")){steamRunning=true;process.Dispose();}
-                if(steamRunning&&!interactive){lastIsolationStatus="Подготовка при следующем вызове быстрого меню";PadDiagnostics.Event("automatic preparation deferred: Steam already running; reconnect needed");return false;}
                 stage="detect";
                 var candidate=await Task.Run(()=>IsolationSystem.Detect());
                 int before=PadBridge.SingleXInput();
                 bool useSony=before<0;
+                string source=useSony?null:PadBridge.Fingerprint(before);
+                if(!useSony&&String.IsNullOrEmpty(source))throw new InvalidOperationException("Не удалось однозначно определить физический XInput.");
                 if(useSony&&!SonyRecent)throw new InvalidOperationException("Нажмите кнопку на PlayStation-геймпаде и повторите.");
                 PadDiagnostics.Event("candidate="+candidate.Name+" interfaces="+candidate.Ids.Length+" transport="+candidate.Transport+" source="+(useSony?"Sony HID":"XInput slot "+before));
                 if(useSony){stage="preflight HID";await Task.Run(()=>IsolationSystem.VerifySonyAccess(candidate,false));}
@@ -434,26 +458,29 @@ namespace GameSwitch {
                 stage="verify";
                 Exception first=null;
                 try{
-                    if(steamRunning)throw new InvalidOperationException("Steam уже открыт: нужно закрыть прежние дескрипторы физического контроллера переподключением.");
+                    if(!steamRunning)foreach(var process in Process.GetProcessesByName("steam")){steamRunning=true;process.Dispose();}
+                    if(steamRunning)throw new InvalidOperationException("Steam уже открыт: необходимо переподключение игровых интерфейсов.");
                     if(useSony)await Task.Run(()=>IsolationSystem.VerifySonyAccess(candidate,true));
                     else await Task.Run(()=>IsolationSystem.VerifyXInputHidden());
                 }catch(Exception ex){first=ex;}
                 if(first!=null){
                     PadDiagnostics.Event("initial hide verification failed: "+first.Message);
-                    if(!interactive)throw new InvalidOperationException("Нужно переподключить геймпад. Вызовите быстрое меню для подготовки.",first);
+                    if(!cfg.PadEnabled||IsDisposed||(interactive&&menuCancelRequested)){StopIsolation();return false;}
+                    // Keep the watchdog-protected filter active for a bounded, non-modal wait.
+                    // Do not restart Steam, disable hardware, or accept an unverified physical pad.
+                    reconnectCandidate=candidate;reconnectSource=source;reconnectSince=DateTime.MinValue;
+                    initialReconnect=new InitialReconnectGate(DateTime.UtcNow);initialProbeAt=DateTime.MinValue;
                     lastSony=IntPtr.Zero;
-                    if(!await AskIsolation("Переподключение геймпада","Переподключите радиоприёмник, кабель или Bluetooth, нажмите кнопку геймпада и подтвердите. Отмена или хоткей клавиатуры вернут обычное управление.","Готово","Отмена")){StopIsolation();return false;}
-                    var refreshed=await Task.Run(()=>IsolationSystem.Detect());
-                    if(!new HashSet<string>(candidate.Ids,StringComparer.OrdinalIgnoreCase).SetEquals(refreshed.Ids))throw new InvalidOperationException("После переподключения устройство изменилось. Повторите.");
-                    if(useSony)await Task.Run(()=>IsolationSystem.VerifySonyAccess(refreshed,true));
-                    else await Task.Run(()=>IsolationSystem.VerifyXInputHidden());
+                    lastIsolationStatus="Переподключите радиоприёмник, кабель или Bluetooth. Подтверждение не нужно; ожидание 45 секунд.";
+                    PadDiagnostics.Event("initial reconnect waiting in background");Report(lastIsolationStatus,true);
+                    return false;
                 }
                 if(interactive&&menuCancelRequested){StopIsolation();return false;}
                 int physical=PadBridge.SingleXInput();IntPtr sony=IntPtr.Zero;
                 if(useSony){if(physical>=0||!SonyRecent)throw new InvalidOperationException("Физический PlayStation не обнаружен после подготовки.");sony=lastSony;}
                 else if(physical<0)throw new InvalidOperationException("Физический XInput недоступен GameSwitch.");
                 stage="bridge";
-                bridge=new PadBridge(physical,sony,lastSonyReport);controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
+                bridge=new PadBridge(physical,sony,lastSonyReport,source);controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
                 if(!bridge.Mute(false))throw new InvalidOperationException("Не удалось подготовить виртуальный контроллер.");
                 activeCandidate=candidate;lastIsolationStatus="Готово: быстрое меню перехватывает геймпад";PadDiagnostics.Event(lastIsolationStatus);Report(lastIsolationStatus);return true;
             }catch(Exception ex){
@@ -463,7 +490,7 @@ namespace GameSwitch {
             }finally{isolationPreparing=false;}
         }
         void ShowIsolationSettings(){
-            if(!VersionInfo.IsDev||busy||isolationPreparing)return;
+            if(!VersionInfo.ControllerIsolation||busy||isolationPreparing)return;
             using(var f=new Form{Text="GameSwitch · Компоненты геймпада",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(650,320),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=Theme.Bg,ForeColor=Theme.Ink}){
                 var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(20),AutoScroll=true};f.Controls.Add(flow);
                 flow.Controls.Add(Theme.Label("Компоненты геймпада",18,true));
@@ -484,4 +511,5 @@ namespace GameSwitch {
         }
     }
 }
+
 

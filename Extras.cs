@@ -244,6 +244,7 @@ namespace GameSwitch {
             return canceled;
         }
         void Emergency(){
+            if(initialReconnect!=null&&!isolationPreparing){StopIsolation();autoAttempted=true;}
             if(menuTransition||(quickMenu!=null&&!quickMenu.IsDisposed)){
                 emergencyQueued=true;queuedMenuHotkey=null;menuCancelRequested=true;
                 CancelIsolationQuestion();if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();return;
@@ -260,11 +261,11 @@ namespace GameSwitch {
             if(busy||menuTransition||IsDisposed)return;
             menuTransition=true;bool handedOff=false;
             try{
-                if(VersionInfo.IsDev&&cfg.PadEnabled&&controllers!=null&&controllers.HasGamepad){
-                    if(!await EnsureIsolation(true)){PadDiagnostics.Event("menu refused: bridge unavailable");if(!menuCancelRequested)Report("Быстрое меню: перехват геймпада не готов.",true);return;}
+                if(VersionInfo.ControllerIsolation&&cfg.PadEnabled&&controllers!=null&&controllers.HasGamepad){
+                    if(!await EnsureIsolation(true)){PadDiagnostics.Event("menu refused: bridge unavailable");if(!menuCancelRequested&&reconnectCandidate==null&&!isolationPreparing)Report("Быстрое меню: перехват геймпада не готов.",true);return;}
                 }
                 if(menuCancelRequested||emergencyQueued)return;
-                bool protectedMenu=VersionInfo.IsDev&&bridge!=null;
+                bool protectedMenu=VersionInfo.ControllerIsolation&&bridge!=null;
                 if(protectedMenu&&!MuteIsolation(true)){PadDiagnostics.Event("menu refused: neutral verification failed");StopIsolation();Report("Не удалось заблокировать ввод геймпада.",true);return;}
                 PadDiagnostics.Event("menu opening: protected="+protectedMenu+" controller="+(controllers!=null&&controllers.HasGamepad));
                 IntPtr original=GetForegroundWindow();
@@ -372,6 +373,7 @@ namespace GameSwitch {
         }
     }
 }
+
 
 
 

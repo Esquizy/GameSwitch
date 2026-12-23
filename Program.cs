@@ -127,8 +127,8 @@ namespace GameSwitch {
             }
         }
         [STAThread] static void Main(string[] args) {
-            if(VersionInfo.IsDev&&args.Length==1&&args[0]=="--isolation-probe"){Environment.Exit(IsolationSystem.Probe());return;}
-            if(VersionInfo.IsDev&&args.Length>0&&args[0]=="--isolation-watch"){IsolationSystem.Watch(args);return;}
+            if(VersionInfo.ControllerIsolation&&args.Length==1&&args[0]=="--isolation-probe"){Environment.Exit(IsolationSystem.Probe());return;}
+            if(VersionInfo.ControllerIsolation&&args.Length>0&&args[0]=="--isolation-watch"){IsolationSystem.Watch(args);return;}
             if(args.Length==1&&args[0]=="--self-test"){Environment.Exit(SelfTests.Run());return;}
             SetProcessDPIAware();
             Application.EnableVisualStyles();
@@ -153,12 +153,13 @@ namespace GameSwitch {
             bool first;
             using (var mutex = new Mutex(true, "Local\\GameSwitch_V1", out first)) {
                 if (!first) { MessageBox.Show("GameSwitch уже работает. Откройте его через значок рядом с часами.", "GameSwitch"); return; }
-                try { bool boot=args.Length>0&&args[0]=="--startup";bool hidden=boot||(args.Length>0&&args[0]=="--tray");if(boot)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); if(VersionInfo.IsDev)IsolationSystem.RecoverStartup(); using(var window=new MainForm(hidden,boot))RunWindow(window,hidden); }
+                try { bool boot=args.Length>0&&args[0]=="--startup";bool hidden=boot||(args.Length>0&&args[0]=="--tray");if(boot)Thread.Sleep(Store.Load().StartupDelay*1000); Updates.Cleanup(); if(VersionInfo.ControllerIsolation)IsolationSystem.RecoverStartup(); using(var window=new MainForm(hidden,boot))RunWindow(window,hidden); }
                 catch (Exception ex) { Store.Log(ex.ToString()); MessageBox.Show(ex.ToString(), "GameSwitch: ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
     }
 }
+
 
 
 

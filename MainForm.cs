@@ -550,7 +550,7 @@ namespace GameSwitch {
                 if(!cfg.PadEnabled){controllers.Reset();return;}
                 if(reconnectCandidate!=null){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
                 if(busy||menuTransition){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
-                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(VersionInfo.IsDev&&bridge==null)return;if(nav!=0){if(VersionInfo.IsDev)PadDiagnostics.Event("menu navigation="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
+                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(VersionInfo.ControllerIsolation&&bridge==null)return;if(nav!=0){if(VersionInfo.IsDev)PadDiagnostics.Event("menu navigation="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
                 if(fields.Any(f=>f.Focused)){controllers.Reset();return;}
                 int action=controllers.Action(cfg.Pads,cfg.PadHoldMs);
                 if(action>=0){DispatchPadAction(action);return;}
@@ -922,6 +922,7 @@ namespace GameSwitch {
         }
     }
 }
+
 
 
 

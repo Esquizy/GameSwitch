@@ -161,6 +161,18 @@ namespace GameSwitch {
                 }return true;
             });
         }
+        [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode)]
+        static extern uint CM_Locate_DevNode(out uint node,string id,uint flags);
+        internal static bool AllNodesAbsent(HideCandidate candidate){
+            if(candidate==null||candidate.Ids==null||candidate.Ids.Length==0)throw new InvalidOperationException("Неизвестны исходные игровые интерфейсы.");
+            bool absent=true;
+            foreach(string id in candidate.Ids){
+                uint node;uint result=CM_Locate_DevNode(out node,id,0);
+                if(result==0)absent=false;
+                else if(result!=0x0d)throw new InvalidOperationException("Windows: не удалось проверить наличие игрового интерфейса ("+result+").");
+            }
+            return absent;
+        }
         public static HideCandidate VerifyRetained(HideCandidate expected){
             return Locked(()=>{
                 if(!Pending)throw new InvalidOperationException("Журнал изоляции отсутствует.");
@@ -294,4 +306,5 @@ namespace GameSwitch {
         }
     }
 }
+
 

@@ -68,6 +68,16 @@ namespace GameSwitch {
         }
         public static int Run(){
             try{
+                var initialNow=new DateTime(2026,1,1);
+                var initialGate=new InitialReconnectGate(initialNow);
+                Assert(!initialGate.Ready(false,true),"initial reconnect refuses already-present pad");
+                Assert(!initialGate.Ready(false,false),"XInput sleep without PnP removal is insufficient");
+                Assert(!initialGate.Ready(false,true),"return without physical removal refused");
+                Assert(!initialGate.Ready(true,false),"actual interface removal starts wait");
+                Assert(!initialGate.Ready(false,false),"return without physical input refused");
+                Assert(initialGate.Ready(false,true),"detected physical reconnect can be independently verified");
+                Assert(!initialGate.Expired(initialNow.AddSeconds(44))&&initialGate.Expired(initialNow.AddSeconds(45)),"initial wait bounded to 45 seconds");
+                Assert(VersionInfo.ControllerIsolation,"controller isolation enabled in both release channels");
                 // Reconnect is allowed only after the physical source disappears, with the
                 // known virtual device still present; ambiguous or unknown slots fail closed.
                 Assert(PadBridge.OnlyVirtualRemains(new Dictionary<int,string>{{3,"virtual"}},"virtual"),"reconnect after physical disconnect");
@@ -270,6 +280,7 @@ namespace GameSwitch {
         }
     }
 }
+
 
 
 

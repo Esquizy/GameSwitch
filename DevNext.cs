@@ -86,9 +86,11 @@ namespace GameSwitch {
             if(lastInventory==inventory)return;lastInventory=inventory;Store.Log("Device inventory:\n"+inventory);
         }
         void AddDevDiagnostics(){
+            if(VersionInfo.ControllerIsolation){
+                var isolation=Theme.Button("Компоненты геймпада");isolation.Width=275;isolation.Click+=(s,e)=>ShowIsolationSettings();settingsFlow.Controls.Add(isolation);
+            }
             if(!VersionInfo.IsDev)return;
             var gamepad=Theme.Button("Тестирование геймпада");gamepad.Width=275;gamepad.Click+=(s,e)=>ShowControllerTest();settingsFlow.Controls.Add(gamepad);
-            var isolation=Theme.Button("Компоненты геймпада");isolation.Width=275;isolation.Click+=(s,e)=>ShowIsolationSettings();settingsFlow.Controls.Add(isolation);
             var export=Theme.Button("Экспорт диагностики");export.Width=235;export.Click+=(s,e)=>ExportLogs();settingsFlow.Controls.Add(export);
             var bring=Theme.Button("Вывести игру на передний план");bring.Width=330;bring.Click+=(s,e)=>BringGameForward();settingsFlow.Controls.Add(bring);
         }
@@ -263,4 +265,5 @@ namespace GameSwitch {
         }
     }
 }
+
 
