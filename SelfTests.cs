@@ -68,6 +68,101 @@ namespace GameSwitch {
         }
         public static int Run(){
             try{
+                var initialNow=new DateTime(2026,1,1);
+                var initialGate=new InitialReconnectGate(initialNow);
+                Assert(!initialGate.Ready(false,true),"initial reconnect refuses already-present pad");
+                Assert(!initialGate.Ready(false,false),"XInput sleep without PnP removal is insufficient");
+                Assert(!initialGate.Ready(false,true),"return without physical removal refused");
+                Assert(!initialGate.Ready(true,false),"actual interface removal starts wait");
+                Assert(!initialGate.Ready(false,false),"return without physical input refused");
+                Assert(initialGate.Ready(false,true),"detected physical reconnect can be independently verified");
+                Assert(!initialGate.Expired(initialNow.AddSeconds(44))&&initialGate.Expired(initialNow.AddSeconds(45)),"initial wait bounded to 45 seconds");
+                Assert(VersionInfo.ControllerIsolation,"controller isolation enabled in both release channels");
+                // Reconnect is allowed only after the physical source disappears, with the
+                // known virtual device still present; ambiguous or unknown slots fail closed.
+                Assert(PadBridge.OnlyVirtualRemains(new Dictionary<int,string>{{3,"virtual"}},"virtual"),"reconnect after physical disconnect");
+                Assert(!PadBridge.OnlyVirtualRemains(new Dictionary<int,string>{{0,"physical"},{1,"virtual"}},"virtual"),"no reconnect for slot reorder");
+                Assert(!PadBridge.OnlyVirtualRemains(new Dictionary<int,string>{{1,"other"}},"virtual"),"no reconnect for unknown remaining controller");
+                Assert(!PadBridge.OnlyVirtualRemains(new Dictionary<int,string>(), "virtual"),"no reconnect for vanished virtual controller");
+                var originalPad=new HideCandidate{Ids=new[]{@"HID\VID_1234&PID_5678\a",@"USB\VID_1234&PID_5678\b"}};
+                Assert(PadBridge.SameReconnectCandidate(originalPad,new HideCandidate{Ids=new[]{@"usb\vid_1234&pid_5678\B",@"hid\vid_1234&pid_5678\A"}}),"same reconnect identity regardless of ID order/case");
+                Assert(!PadBridge.SameReconnectCandidate(originalPad,new HideCandidate{Ids=new[]{@"HID\VID_1234&PID_5678\different"}}),"different physical reconnect rejected");
+                // Regression: HidHide 1.5.230 on localized Windows can exit successfully with a cut-off JSON string.
+                bool truncated=false;try{IsolationSystem.ParseInventory("[{\"friendlyName\":\"Actions DP-HS-1015\",\"devices\":[{\"description\":\"HID-");}catch(FormatException){truncated=true;}
+                Assert(truncated,"truncated HidHide inventory rejected without using partial rows");
+                Assert(NativeHidInventory.IsGaming(new[]{"HID_DEVICE_UP:0001_U:0005"})&&NativeHidInventory.IsGaming(new[]{"HID_DEVICE_UP:0001_U:0004"})&&!NativeHidInventory.IsGaming(new[]{"HID_DEVICE_SYSTEM_KEYBOARD","HID_DEVICE_UP:000C_U:0001"}),"native HID usage classification independent of locale");
+                var usbBase=@"USB\VID_1234&PID_5678\1";
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_1234&PID_5678&MI_00\1",@"USB\VID_1234&PID_5678&MI_00\1",usbBase,@"USB\VID_FFFF&PID_FFFF\HUB"})==usbBase,"native composite receiver grouping");
+                var vaderBase=@"USB\VID_37D7&PID_2401\RECEIVER";
+                var vaderFunction=@"USB\VID_37D7&PID_2401&IG_00\INSTANCE";
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_37D7&PID_2401&IG_00\HID",vaderFunction,vaderBase})==vaderBase,"Vader IG function is not physical USB receiver");
+                Assert(NativeHidInventory.PhysicalBase(new[]{vaderFunction,@"USB\VID_1111&PID_2222\HUB"})==vaderFunction,"never climb to a different USB hub");
+                string container="12345678-9abc-4def-8123-456789abcdef";
+                var gameNode=new HideDevice{present=true,gamingDevice=true,baseContainerDeviceInstancePath=vaderFunction,nativeContainerId=container};
+                var xusbNode=new HideDevice{present=true,gamingDevice=true,deviceInstancePath=vaderBase,baseContainerDeviceInstancePath=vaderBase,nativeContainerId=container};
+                Assert(NativeHidInventory.MatchXusb(gameNode,new[]{xusbNode}).SequenceEqual(new[]{vaderBase}),"container ID matches XUSB across separate USB function branches");
+                Assert(!NativeHidInventory.SameContainer("00000000-0000-0000-ffff-ffffffffffff","00000000-0000-0000-ffff-ffffffffffff"),"system container rejected");
+                var btBase=@"BTHENUM\DEV_123456789012\1";
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_054C&PID_0CE6\1",btBase,usbBase})==btBase,"Bluetooth controller never hides USB radio");
+                Assert(NativeHidInventory.PhysicalBase(new[]{@"HID\VID_045E&PID_028E\1",@"ROOT\VIGEMBUS\0000"})==null,"native virtual pad excluded");
+                var onePad=new[]{new HideContainer{friendlyName="Test controller",devices=new[]{new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"HID\VID_1234&PID_5678\1",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\1"}}}};
+                var candidate=IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(onePad));
+                var xusbId=@"USB\VID_1234&PID_5678&MI_00\1";
+                var matchedXusb=NativeHidInventory.MatchXusb(onePad[0].devices[0],new[]{
+                    new HideDevice{present=true,gamingDevice=true,deviceInstancePath=xusbId,baseContainerDeviceInstancePath=usbBase},
+                    new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"USB\VID_1234&PID_5678&MI_00\2",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\2"},
+                    new HideDevice{present=false,deviceInstancePath=@"USB\VID_1234&PID_5678&MI_01\1",baseContainerDeviceInstancePath=usbBase}});
+                Assert(matchedXusb.Length==1&&matchedXusb[0]==xusbId,"XUSB matches the exact physical receiver only");
+                onePad[0].devices[0].nativeXusbPaths=matchedXusb;
+                Assert(IsolationSystem.SelectCandidate(onePad).Ids.Contains(xusbId),"native XUSB included in actual hide set");
+                onePad[0].devices[0].nativeXusbPaths=null;
+                Assert(candidate.Ids.Length==2,"HID and USB matching container");
+                var shared=new[]{new HideContainer{friendlyName="Test shared",devices=new[]{onePad[0].devices[0],new HideDevice{present=true,gamingDevice=false,deviceInstancePath=@"HID\VID_1234&PID_5678\2",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\1",usage="Keyboard"}}}};
+                bool refused=false;try{IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(shared));}catch(InvalidOperationException){refused=true;}Assert(refused,"shared keyboard container is rejected");
+                // Real composite Vader topology from DEV.7: game function and sibling control HID.
+                var vRoot=@"USB\VID_37D7&PID_2401\FLYDIGI_VADER_5_PRO";
+                var vMi=@"USB\VID_37D7&PID_2401&MI_00\A";
+                var vIg=@"USB\VID_37D7&PID_2401&IG_00\B";
+                var vHid=@"HID\VID_37D7&PID_2401&IG_00\C";
+                var otherHid=@"HID\VID_37D7&PID_2401&MI_01\D";
+                var otherMi=@"USB\VID_37D7&PID_2401&MI_01\E";
+                var gameFunction=new HideDevice{present=true,gamingDevice=true,deviceInstancePath=vHid,baseContainerDeviceInstancePath=vRoot,nativeAncestors=new[]{vHid,vIg,vMi,vRoot},nativeXusbPaths=new[]{vMi}};
+                var sibling=new HideDevice{present=true,gamingDevice=false,deviceInstancePath=otherHid,baseContainerDeviceInstancePath=vRoot,nativeAncestors=new[]{otherHid,otherMi,vRoot}};
+                var composite=new[]{new HideContainer{devices=new[]{gameFunction,sibling}}};
+                var safeIds=IsolationSystem.SelectCandidate(composite).Ids;
+                Assert(safeIds.Contains(vHid)&&safeIds.Contains(vIg)&&safeIds.Contains(vMi)&&!safeIds.Contains(vRoot)&&!safeIds.Contains(otherMi)&&!safeIds.Contains(otherHid),"isolates only the Vader game branch, leaves sibling and receiver visible");
+                sibling.nativeAncestors=new[]{otherHid,vMi,vRoot};
+                safeIds=IsolationSystem.SelectCandidate(composite).Ids;
+                Assert(safeIds.Contains(vHid)&&!safeIds.Contains(vMi)&&!safeIds.Contains(vRoot),"XUSB ancestor with nongame HID is never hidden");
+                var twoPads=new[]{onePad[0],new HideContainer{friendlyName="Other",devices=new[]{new HideDevice{present=true,gamingDevice=true,deviceInstancePath=@"HID\VID_1234&PID_5678\3",baseContainerDeviceInstancePath=@"USB\VID_1234&PID_5678\3"}}}};
+                refused=false;try{IsolationSystem.Candidate(new JavaScriptSerializer().Serialize(twoPads));}catch(InvalidOperationException){refused=true;}Assert(refused,"ambiguous selection rejected");
+                int physicalSlot,virtualSlot;
+                var localXinput=new Dictionary<int,string>{{0,"VADER"},{1,"VIRTUAL"}};
+                Assert(PadBridge.ResolveSlots(localXinput,"VADER",false,out physicalSlot,out virtualSlot)&&physicalSlot==0&&virtualSlot==1,"local XInput virtual slot independent of ViGEm global index");
+                localXinput=new Dictionary<int,string>{{0,"VIRTUAL"},{2,"VADER"}};
+                Assert(PadBridge.ResolveSlots(localXinput,"VADER",false,out physicalSlot,out virtualSlot)&&physicalSlot==2&&virtualSlot==0,"physical slot reassignment correctly mapped");
+                Assert(!PadBridge.ResolveSlots(new Dictionary<int,string>{{0,"VADER"},{1,"VADER"}},"VADER",false,out physicalSlot,out virtualSlot),"ambiguous same identity rejected");
+                Assert(!PadBridge.ResolveSlots(new Dictionary<int,string>{{0,"VADER"}},"VADER",false,out physicalSlot,out virtualSlot),"missing virtual slot rejected");
+                Assert(PadBridge.ResolveSlots(new Dictionary<int,string>{{2,"VIRTUAL"}},null,true,out physicalSlot,out virtualSlot)&&physicalSlot==-1&&virtualSlot==2,"Sony bridge only local virtual XInput");
+                Assert(new PadReport{LX=-1,RY=128}.ObservedNeutral&&!new PadReport{LX=129}.ObservedNeutral&&!new PadReport{Buttons=0x1000}.ObservedNeutral&&!new PadReport{LT=1}.ObservedNeutral,"public neutral check tolerates stick rounding but never buttons or triggers");
+                Assert(System.Runtime.InteropServices.Marshal.SizeOf(typeof(PadReport))==12,"XInput and ViGEm report ABI");
+                // ViGEm startup regression: repeating the cached zero never replaces its seeded report.
+                var cachedReport=new PadReport();
+                var exposedReport=new PadReport{LX=-3356,LY=-1869,RX=-3255,RY=-848};
+                var primeReports=new List<PadReport>();
+                VirtualPad.PrimeReports(report=>{primeReports.Add(report);if(!report.Equals(cachedReport)){cachedReport=report;exposedReport=report;}},ms=>{});
+                Assert(primeReports.Count==2&&primeReports[0].LX==1&&primeReports[0].ObservedNeutral&&primeReports[1].Zero&&exposedReport.Zero,"ViGEm prime defeats duplicate zero suppression without buttons or triggers");
+                var isolationGate=new IsolationGate();var pressed=new PadReport{Buttons=0x1000,LT=200,LX=16000};var neutral=new PadReport();
+                Assert(isolationGate.Filter(pressed).Buttons==0,"bridge waits for initial neutral");
+                Assert(isolationGate.Phase=="waiting-release"&&new PadReport().Zero&&!pressed.Zero,"initial neutral and phase");
+                isolationGate.Filter(neutral);Assert(isolationGate.Filter(pressed).LX==16000,"bridge normal forwarding");
+                isolationGate.SetMuted(true);Assert(isolationGate.Filter(pressed).Zero&&isolationGate.Phase=="menu-muted","bridge suppresses buttons and axes");
+                isolationGate.SetMuted(false);Assert(isolationGate.Filter(pressed).Neutral,"held buttons not leaked after menu");
+                isolationGate.Filter(neutral);Assert(isolationGate.Filter(pressed).Buttons==0x1000&&isolationGate.Phase=="forwarding","bridge resumes after release");
+                Assert(System.Runtime.InteropServices.Marshal.SizeOf(typeof(PadReport))==12,"XUSB report layout");
+                var sonyBytes=new byte[64];sonyBytes[0]=1;sonyBytes[1]=128;sonyBytes[2]=128;sonyBytes[3]=128;sonyBytes[4]=128;sonyBytes[5]=20;sonyBytes[8]=0x28;
+                PadReport sonyReport;Assert(PadReport.Sony("HID:054C:0CE6",sonyBytes,out sonyReport)&&sonyReport.Buttons==0x1000&&sonyReport.LT==20,"DualSense USB mapping");
+                sonyBytes[0]=0xff;Assert(!PadReport.Sony("HID:054C:0CE6",sonyBytes,out sonyReport),"unknown Sony report ignored");
                 var a=Target(1,new[]{1,2});var b=Target(2,new[]{1});var p=Discovery.Profile(new List<ScreenTarget>{a,b},null);
                 Assert(p.Count==2&&p.Modes.Length==0,"generated topology");
                 Displays.VerifyTargets(p,p);
@@ -76,6 +171,10 @@ namespace GameSwitch {
                 Assert(mismatch,"incomplete final topology rejected before saving");
                 mismatch=false;try{Displays.VerifyTargets(p,null);}catch(InvalidOperationException){mismatch=true;}
                 Assert(mismatch,"missing final topology rejected before saving");
+                var unstable=new Queue<DisplayProfile>(new[]{p,partial,p,p,partial,p,p,p});int polls=0;
+                Assert(Displays.WaitForStable(p,false,()=>{polls++;return unstable.Dequeue();},ms=>{},8)==p&&polls==8,"transient matching display targets must not pass early");
+                bool settleFailed=false;try{Displays.WaitForStable(p,false,()=>partial,ms=>{},4);}catch(InvalidOperationException){settleFailed=true;}
+                Assert(settleFailed,"partial topology cannot settle or commit");
                 Assert(BitConverter.ToInt32(p.Paths,8)==2&&BitConverter.ToInt32(p.Paths,DisplayProfile.PathSize+8)==1,"independent source matching");
                 Assert(BitConverter.ToUInt32(p.Paths,12)==UInt32.MaxValue&&BitConverter.ToUInt32(p.Paths,32)==UInt32.MaxValue,"invalidated source and target mode indices");
                 b.Score=100;a.Score=-15;Assert(Discovery.SuggestTv(new List<ScreenTarget>{a,b})==b,"TV suggestion");
@@ -181,6 +280,8 @@ namespace GameSwitch {
         }
     }
 }
+
+
 
 
 

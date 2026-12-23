@@ -189,7 +189,7 @@ namespace GameSwitch {
             FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(1160,820); MinimumSize=new Size(720,500); Padding=new Padding(7);
             AutoScaleMode=AutoScaleMode.Font; Icon=Theme.MakeIcon();
             CreateLayout(); holiday=new HolidayPanel(this,()=>cfg.HolidayEffects); MakeTray();
-            controllers=new ControllerInput(Handle);padTimer=new System.Windows.Forms.Timer{Interval=50};padTimer.Tick+=(s,e)=>PollPads();padTimer.Start();
+            controllers=new ControllerInput(Handle);controllers.SonyReport=ObserveSony;controllers.DeviceRemoved=h=>{if(lastSony==h)lastSony=IntPtr.Zero;if(bridge!=null)bridge.Removed(h);};padTimer=new System.Windows.Forms.Timer{Interval=50};padTimer.Tick+=(s,e)=>PollPads();padTimer.Start();
             // Initialize on the UI message loop, even if the form has never been shown.
             Action initialize=async ()=>{
                 try {
@@ -210,8 +210,9 @@ namespace GameSwitch {
                     else if(pc==null||tv==null)BeginInvoke(new Action(()=>QuickSetup()));
                 }catch(Exception ex){Report(ex.Message,true);}
             };
+            FormClosing+=(s,e)=>{if(isolationPreparing&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
             FormClosing+=ClosingChoice;
-            FormClosed+=(s,e)=>{if(holiday!=null)holiday.Dispose();refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
+            FormClosed+=(s,e)=>{if(holiday!=null)holiday.Dispose();refresh.Stop();refresh.Dispose();if(padTimer!=null){padTimer.Stop();padTimer.Dispose();}StopIsolation();if(controllers!=null)controllers.Dispose();Unbind();tray.Visible=false;tray.Dispose();if(cardTips!=null)cardTips.Dispose();};
             Resize+=(s,e)=>{UpdateFramePadding();if(WindowState==FormWindowState.Minimized&&cfg.Tray){padLearn=-1;UpdatePadButtons();Hide();}};
             refresh=new System.Windows.Forms.Timer{Interval=3000};refresh.Tick+=(s,e)=>{if(!busy&&!testingController){if(Visible)RefreshState();else if(DateTime.UtcNow>=nextScreenScan){nextScreenScan=DateTime.UtcNow.AddSeconds(9);try{RefreshBindings(Discovery.Detect());}catch{}}}WatchGameWindows();if(cfg.AutoUpdate&&!busy&&!testingController&&!checkingUpdate&&DateTime.UtcNow>=nextUpdate){nextUpdate=DateTime.UtcNow.AddHours(1);CheckUpdates(false);}};refresh.Start();
             BeginInvoke(initialize);
@@ -221,15 +222,17 @@ namespace GameSwitch {
             if(FrameMessage(ref m))return;
             if(controllers!=null){try{if(m.Msg==0x00ff)controllers.Raw(m.LParam);else if(m.Msg==0x00fe&&m.WParam.ToInt64()==2)controllers.Remove(m.LParam);}catch(Exception ex){Store.Log("Controller: "+ex.Message);}}
             if(m.Msg==0x0312 && !testingController) {
-                int id=m.WParam.ToInt32(); if(VersionInfo.IsDev)Store.Log("Hotkey keyboard action #"+id);
+                int id=m.WParam.ToInt32(); if(VersionInfo.IsDev)Store.Log("Hotkey keyboard action #"+id+" busy="+busy+" transition="+menuTransition+" preparing="+isolationPreparing);
                 if(id==106) Emergency();
-                else if(!busy && !menuTransition && fields!=null && !fields.Any(f=>f.Focused)) {
-                    if(quickMenu!=null&&!quickMenu.IsDisposed&&id!=107){base.WndProc(ref m);return;}
-                    if(id>=101&&id<=103)BeginInvoke(new Action(()=>RunMode(id-101,false)));
-                    else if(id==104)BeginInvoke(new Action(()=>ToggleAudio()));
-                    else if(id==105)BeginInvoke(new Action(()=>SmartSwitch()));
-                    else if(id==107)BeginInvoke(new Action(ShowQuickMenu));else if(id==108)BeginInvoke(new Action(()=>RunMode(3,false)));
-                    else if(id>=CustomKeyBase&&id<CustomKeyBase+cfg.CustomProfiles.Count){var p=cfg.CustomProfiles[id-CustomKeyBase];BeginInvoke(new Action(()=>RunMode(3,false,p)));}
+                else if(!busy && fields!=null && (menuTransition||!fields.Any(f=>f.Focused))){
+                    Action action=null;
+                    if(id>=101&&id<=103)action=()=>RunMode(id-101,false);
+                    else if(id==104)action=()=>ToggleAudio();
+                    else if(id==105)action=()=>SmartSwitch();
+                    else if(id==107)action=ShowQuickMenu;
+                    else if(id==108)action=()=>RunMode(3,false);
+                    else if(id>=CustomKeyBase&&id<CustomKeyBase+cfg.CustomProfiles.Count){var p=cfg.CustomProfiles[id-CustomKeyBase];action=()=>RunMode(3,false,p);}
+                    if(action!=null)HandleMenuHotkey(action,id==107);
                 }
             }
             base.WndProc(ref m);ResizeHit(ref m);
@@ -532,7 +535,9 @@ namespace GameSwitch {
         void PollPads(){
             if(controllers==null||IsDisposed)return;
             try{
+                if(bridge!=null&&bridge.Failure!=null)HandleBridgeFailure();
                 controllers.Poll();if(testingController)return;
+                PollAutomaticIsolation();if(isolationPreparing){if(menuTransition&&cfg.PadEnabled){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();}return;}
                 if(padStatus!=null&&settings.Visible)padStatus.Text=String.IsNullOrEmpty(controllers.LiveButtons)?(padLearn>=0?"Ожидаем комбинацию…":controllers.Status):controllers.LiveButtons;
                 if(padLearn>=0){
                     if(DateTime.UtcNow>learnUntil){padLearn=-1;UpdatePadButtons();Report("Назначение отменено.");return;}
@@ -543,8 +548,9 @@ namespace GameSwitch {
                     controllers.Reset();UpdatePadButtons();RefreshState();return;
                 }
                 if(!cfg.PadEnabled){controllers.Reset();return;}
+                if(reconnectCandidate!=null){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
                 if(busy||menuTransition){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
-                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(nav!=0){if(VersionInfo.IsDev)Store.Log("Quick menu input="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
+                if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(VersionInfo.ControllerIsolation&&bridge==null)return;if(nav!=0){if(VersionInfo.IsDev)PadDiagnostics.Event("menu navigation="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
                 if(fields.Any(f=>f.Focused)){controllers.Reset();return;}
                 int action=controllers.Action(cfg.Pads,cfg.PadHoldMs);
                 if(action>=0){DispatchPadAction(action);return;}
@@ -553,7 +559,7 @@ namespace GameSwitch {
             }catch(Exception ex){Store.Log("Controller poll: "+ex.Message);}
         }
         void DispatchPadAction(int action){
-            if(VersionInfo.IsDev)Store.Log("Hotkey gamepad action #"+action);
+            if(VersionInfo.IsDev)PadDiagnostics.Event("hotkey action="+action+" buttons="+controllers.LiveButtons);
             controllers.Reset();if(action<3)RunMode(action,false);else if(action==3)ToggleAudio();else if(action==4)SmartSwitch();else if(action==5)Emergency();else if(action==6)ShowQuickMenu();else if(action==7)RunMode(3,false);
         }
         void SmartSwitch(){
@@ -790,6 +796,7 @@ namespace GameSwitch {
             return true;
         }
         async void RunMode(int mode,bool emergency,CustomScreenProfile custom=null){
+            if(menuTransition||(quickMenu!=null&&!quickMenu.IsDisposed)){if(emergency)Emergency();else HandleMenuHotkey(()=>RunMode(mode,false,custom),false);return;}
             if(!ReadyForSwitch(mode,emergency))return;
             try{RefreshBindings(Discovery.Detect());}catch(Exception ex){Report("Не удалось обновить экраны: "+ex.Message,true);return;}
             if(custom==null&&mode==3&&combined==null){ShowWindow();if(!ConfigureCombined())return;}
@@ -824,7 +831,7 @@ namespace GameSwitch {
                     if(primaryChange){var active=Displays.Capture();if(!PrimaryMatches(active,primary))await Task.Run(()=>Displays.Apply(DisplayModes.Primary(active,primary)));}
                     // Verify the final Windows configuration, not just the first Apply call.
                     // Keep the rollback snapshot until all display changes have been checked.
-                    var actual=await Task.Run(()=>Displays.Capture());
+                    var actual=await Task.Run(()=>Displays.WaitForTargets(target));
                     Displays.VerifyTargets(target,actual);
                     if(mode==3&&target.Count>1&&!DisplayModes.IsExtended(actual))throw new InvalidOperationException("Windows не создала расширенный рабочий стол.");
                     if(primaryChange&&!PrimaryMatches(actual,primary))throw new InvalidOperationException("Windows не назначила выбранный основной дисплей.");
@@ -915,6 +922,8 @@ namespace GameSwitch {
         }
     }
 }
+
+
 
 
 
