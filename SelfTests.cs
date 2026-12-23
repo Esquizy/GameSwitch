@@ -29,6 +29,27 @@ namespace GameSwitch {
                 host.Close();
             }
         }
+        static void TestFeedbackHeader(){
+            int feedbackClicks=0,refreshClicks=0;
+            using(var host=new Form{ShowInTaskbar=false,ClientSize=new System.Drawing.Size(1100,69)})
+            using(var state=new Panel{Dock=DockStyle.Fill})
+            using(var refresh=Theme.Button("Обновить экраны"))
+            using(var header=MainForm.BuildHomeHeader(state,refresh,()=>feedbackClicks++)){
+                refresh.Click+=(s,e)=>refreshClicks++;
+                host.Controls.Add(header);host.Show();
+                var feedback=(Button)header.Controls["FeedbackButton"];
+                Assert(feedback!=null&&feedback.Text=="Обратная связь","feedback button exists");
+                Assert(feedback.BackColor.R>feedback.BackColor.G*2,"feedback button is red");
+                Uri address;Assert(Uri.TryCreate(MainForm.FeedbackUrl,UriKind.Absolute,out address)&&address.Scheme=="https"&&address.Host=="docs.google.com"&&address.AbsolutePath.EndsWith("/viewform"),"feedback opens Google respondent form");
+                foreach(int width in new[]{1100,680,660,1100}){
+                    host.ClientSize=new System.Drawing.Size(width,69);Application.DoEvents();header.PerformLayout();
+                    Assert(header.ClientRectangle.Contains(feedback.Bounds)&&header.ClientRectangle.Contains(refresh.Bounds)&&!feedback.Bounds.IntersectsWith(refresh.Bounds),"feedback and refresh fit at "+width);
+                    Assert(feedback.Visible&&feedback.Width>=TextRenderer.MeasureText(feedback.Text,feedback.Font).Width+16&&refresh.Width>=TextRenderer.MeasureText(refresh.Text,refresh.Font).Width+16,"header action labels fit at "+width);
+                }
+                feedback.PerformClick();refresh.PerformClick();Assert(feedbackClicks==1&&refreshClicks==1,"independent feedback and refresh callbacks");
+                host.Close();
+            }
+        }
         static void TestUpdateNavigation(){
             int clicks=0;
             using(var host=new Form{ShowInTaskbar=false,ClientSize=new System.Drawing.Size(1100,100)})
@@ -272,7 +293,7 @@ namespace GameSwitch {
                 Assert(otherWork.Contains(small)&&small.Size==new System.Drawing.Size(1000,700),"Steam retains moderate window size on nonzero work area");
                 var fallback=MainForm.SteamNormalBounds(work,System.Drawing.Size.Empty);
                 Assert(work.Contains(fallback)&&fallback.Width==1920&&fallback.Height==1080,"Steam normal bounds without prior snapshot");
-                TestDropDown();TestUpdateNavigation();
+                TestDropDown();TestUpdateNavigation();TestFeedbackHeader();
                 using(var icon=Theme.MakeIcon()){Assert(icon!=null,"embedded icon");}
                 TestTrayLaunch(false);TestTrayLaunch(true);
                 return 0;
