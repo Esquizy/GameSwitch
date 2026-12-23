@@ -222,15 +222,17 @@ namespace GameSwitch {
             if(FrameMessage(ref m))return;
             if(controllers!=null){try{if(m.Msg==0x00ff)controllers.Raw(m.LParam);else if(m.Msg==0x00fe&&m.WParam.ToInt64()==2)controllers.Remove(m.LParam);}catch(Exception ex){Store.Log("Controller: "+ex.Message);}}
             if(m.Msg==0x0312 && !testingController) {
-                int id=m.WParam.ToInt32(); if(VersionInfo.IsDev)Store.Log("Hotkey keyboard action #"+id);
+                int id=m.WParam.ToInt32(); if(VersionInfo.IsDev)Store.Log("Hotkey keyboard action #"+id+" busy="+busy+" transition="+menuTransition+" preparing="+isolationPreparing);
                 if(id==106) Emergency();
-                else if(!busy && !menuTransition && fields!=null && !fields.Any(f=>f.Focused)) {
-                    if(quickMenu!=null&&!quickMenu.IsDisposed&&id!=107){base.WndProc(ref m);return;}
-                    if(id>=101&&id<=103)BeginInvoke(new Action(()=>RunMode(id-101,false)));
-                    else if(id==104)BeginInvoke(new Action(()=>ToggleAudio()));
-                    else if(id==105)BeginInvoke(new Action(()=>SmartSwitch()));
-                    else if(id==107)BeginInvoke(new Action(ShowQuickMenu));else if(id==108)BeginInvoke(new Action(()=>RunMode(3,false)));
-                    else if(id>=CustomKeyBase&&id<CustomKeyBase+cfg.CustomProfiles.Count){var p=cfg.CustomProfiles[id-CustomKeyBase];BeginInvoke(new Action(()=>RunMode(3,false,p)));}
+                else if(!busy && fields!=null && (menuTransition||!fields.Any(f=>f.Focused))){
+                    Action action=null;
+                    if(id>=101&&id<=103)action=()=>RunMode(id-101,false);
+                    else if(id==104)action=()=>ToggleAudio();
+                    else if(id==105)action=()=>SmartSwitch();
+                    else if(id==107)action=ShowQuickMenu;
+                    else if(id==108)action=()=>RunMode(3,false);
+                    else if(id>=CustomKeyBase&&id<CustomKeyBase+cfg.CustomProfiles.Count){var p=cfg.CustomProfiles[id-CustomKeyBase];action=()=>RunMode(3,false,p);}
+                    if(action!=null)HandleMenuHotkey(action,id==107);
                 }
             }
             base.WndProc(ref m);ResizeHit(ref m);
@@ -535,7 +537,7 @@ namespace GameSwitch {
             try{
                 if(bridge!=null&&bridge.Failure!=null){string error=bridge.Failure;if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();StopIsolation();autoAttempted=true;PadDiagnostics.Event("bridge disconnected: "+error);Report("Перехват отключён: "+error,true);}
                 controllers.Poll();if(testingController)return;
-                PollAutomaticIsolation();if(isolationPreparing)return;
+                PollAutomaticIsolation();if(isolationPreparing){if(menuTransition&&cfg.PadEnabled){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();}return;}
                 if(padStatus!=null&&settings.Visible)padStatus.Text=String.IsNullOrEmpty(controllers.LiveButtons)?(padLearn>=0?"Ожидаем комбинацию…":controllers.Status):controllers.LiveButtons;
                 if(padLearn>=0){
                     if(DateTime.UtcNow>learnUntil){padLearn=-1;UpdatePadButtons();Report("Назначение отменено.");return;}
@@ -793,6 +795,7 @@ namespace GameSwitch {
             return true;
         }
         async void RunMode(int mode,bool emergency,CustomScreenProfile custom=null){
+            if(menuTransition||(quickMenu!=null&&!quickMenu.IsDisposed)){if(emergency)Emergency();else HandleMenuHotkey(()=>RunMode(mode,false,custom),false);return;}
             if(!ReadyForSwitch(mode,emergency))return;
             try{RefreshBindings(Discovery.Detect());}catch(Exception ex){Report("Не удалось обновить экраны: "+ex.Message,true);return;}
             if(custom==null&&mode==3&&combined==null){ShowWindow();if(!ConfigureCombined())return;}
@@ -827,7 +830,7 @@ namespace GameSwitch {
                     if(primaryChange){var active=Displays.Capture();if(!PrimaryMatches(active,primary))await Task.Run(()=>Displays.Apply(DisplayModes.Primary(active,primary)));}
                     // Verify the final Windows configuration, not just the first Apply call.
                     // Keep the rollback snapshot until all display changes have been checked.
-                    var actual=await Task.Run(()=>Displays.Capture());
+                    var actual=await Task.Run(()=>Displays.WaitForTargets(target));
                     Displays.VerifyTargets(target,actual);
                     if(mode==3&&target.Count>1&&!DisplayModes.IsExtended(actual))throw new InvalidOperationException("Windows не создала расширенный рабочий стол.");
                     if(primaryChange&&!PrimaryMatches(actual,primary))throw new InvalidOperationException("Windows не назначила выбранный основной дисплей.");

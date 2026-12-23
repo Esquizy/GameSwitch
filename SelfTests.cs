@@ -152,6 +152,10 @@ namespace GameSwitch {
                 Assert(mismatch,"incomplete final topology rejected before saving");
                 mismatch=false;try{Displays.VerifyTargets(p,null);}catch(InvalidOperationException){mismatch=true;}
                 Assert(mismatch,"missing final topology rejected before saving");
+                var unstable=new Queue<DisplayProfile>(new[]{p,partial,p,p,partial,p,p,p});int polls=0;
+                Assert(Displays.WaitForStable(p,false,()=>{polls++;return unstable.Dequeue();},ms=>{},8)==p&&polls==8,"transient matching display targets must not pass early");
+                bool settleFailed=false;try{Displays.WaitForStable(p,false,()=>partial,ms=>{},4);}catch(InvalidOperationException){settleFailed=true;}
+                Assert(settleFailed,"partial topology cannot settle or commit");
                 Assert(BitConverter.ToInt32(p.Paths,8)==2&&BitConverter.ToInt32(p.Paths,DisplayProfile.PathSize+8)==1,"independent source matching");
                 Assert(BitConverter.ToUInt32(p.Paths,12)==UInt32.MaxValue&&BitConverter.ToUInt32(p.Paths,32)==UInt32.MaxValue,"invalidated source and target mode indices");
                 b.Score=100;a.Score=-15;Assert(Discovery.SuggestTv(new List<ScreenTarget>{a,b})==b,"TV suggestion");

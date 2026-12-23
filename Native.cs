@@ -127,6 +127,23 @@ namespace GameSwitch {
             if(expected==null||actual==null||expected.Count==0||!actual.SameTargets(expected))
                 throw new InvalidOperationException("Активные дисплеи не совпали с профилем.");
         }
+        // Drivers can expose the requested targets briefly and then renegotiate HDMI/DP.
+        // Require three consecutive matching samples, including after any subsequent mode changes.
+        internal static DisplayProfile WaitForStable(DisplayProfile expected,bool desktop,Func<DisplayProfile> capture,Action<int> wait,int attempts=24){
+            int streak=0;string previous=null;
+            for(int i=0;i<attempts;i++){
+                wait(250);
+                DisplayProfile current=null;string state;
+                try{current=capture();state=current==null?"none":String.Join(",",current.Targets);}
+                catch(Exception ex){state="query error: "+ex.Message;}
+                if(state!=previous){if(VersionInfo.IsDev)Store.Log("Display settle: expected="+String.Join(",",expected.Targets)+" actual="+state);previous=state;}
+                if(current!=null&&(desktop?current.SameDesktop(expected):current.SameTargets(expected))){
+                    if(++streak>=3)return current;
+                }else streak=0;
+            }
+            throw new InvalidOperationException("Активные дисплеи не совпали с профилем.");
+        }
+        public static DisplayProfile WaitForTargets(DisplayProfile expected){return WaitForStable(expected,false,Capture,Thread.Sleep);}
         internal static uint ApplyFlags(uint chosen,bool persist) {
             if(persist&&chosen!=SUPPLIED)throw new InvalidOperationException("Для системного сохранения нужен полный режим дисплеев.");
             return chosen|APPLY|(persist?SAVE_TO_DATABASE:0u);
@@ -156,11 +173,7 @@ namespace GameSwitch {
                 if (rc != 0) throw new Win32Exception(rc, "Windows не приняла сохранённую конфигурацию. Проверьте подключения и пересохраните профиль (код " + rc + ").");
                 rc = SetDisplayConfig(np, p, nm, m, ApplyFlags(chosen,persist));
                 if (rc != 0) throw new Win32Exception(rc, "Не удалось переключить дисплеи (код " + rc + ").");
-                for (int i = 0; i < 10; i++) {
-                    Thread.Sleep(350);
-                    try { if (persist?Capture().SameDesktop(profile):Capture().SameTargets(profile)) return; } catch { }
-                }
-                throw new InvalidOperationException("Активные дисплеи не совпали с профилем.");
+                WaitForStable(profile,persist,Capture,Thread.Sleep);
             } finally { if (p != IntPtr.Zero) Marshal.FreeHGlobal(p); if (m != IntPtr.Zero) Marshal.FreeHGlobal(m); }
         }
         public static void RestoreDatabase() {
