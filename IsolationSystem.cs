@@ -161,6 +161,18 @@ namespace GameSwitch {
                 }return true;
             });
         }
+        public static HideCandidate VerifyRetained(HideCandidate expected){
+            return Locked(()=>{
+                if(!Pending)throw new InvalidOperationException("Журнал изоляции отсутствует.");
+                var j=Read();var now=Detect();
+                if(!PadBridge.SameReconnectCandidate(expected,now)||!new HashSet<string>(j.Ids,StringComparer.OrdinalIgnoreCase).SetEquals(now.Ids))
+                    throw new InvalidOperationException("Подключён другой контроллер или изменились игровые интерфейсы.");
+                if(!Same(j.App,Application.ExecutablePath)||Run("--cloak-state")!="--cloak-on"||Run("--inv-state")!="--inv-off"||
+                    !new HashSet<string>(j.Ids,StringComparer.OrdinalIgnoreCase).SetEquals(Hidden())||!Contains(Apps(),j.App))
+                    throw new InvalidOperationException("Сохранённая изоляция больше не подтверждается.");
+                return now;
+            });
+        }
         public static bool Restore(string token=null){
             return Locked(()=>{
                 if(!Pending)return true;var j=Read();if(token!=null&&!Same(j.Token,token))return true;
@@ -282,3 +294,4 @@ namespace GameSwitch {
         }
     }
 }
+

@@ -535,7 +535,7 @@ namespace GameSwitch {
         void PollPads(){
             if(controllers==null||IsDisposed)return;
             try{
-                if(bridge!=null&&bridge.Failure!=null){string error=bridge.Failure;if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();StopIsolation();autoAttempted=true;PadDiagnostics.Event("bridge disconnected: "+error);Report("Перехват отключён: "+error,true);}
+                if(bridge!=null&&bridge.Failure!=null)HandleBridgeFailure();
                 controllers.Poll();if(testingController)return;
                 PollAutomaticIsolation();if(isolationPreparing){if(menuTransition&&cfg.PadEnabled){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();}return;}
                 if(padStatus!=null&&settings.Visible)padStatus.Text=String.IsNullOrEmpty(controllers.LiveButtons)?(padLearn>=0?"Ожидаем комбинацию…":controllers.Status):controllers.LiveButtons;
@@ -548,6 +548,7 @@ namespace GameSwitch {
                     controllers.Reset();UpdatePadButtons();RefreshState();return;
                 }
                 if(!cfg.PadEnabled){controllers.Reset();return;}
+                if(reconnectCandidate!=null){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
                 if(busy||menuTransition){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5)Emergency();return;}
                 if(quickMenu!=null&&!quickMenu.IsDisposed){var safe=new PadBinding[8];safe[5]=cfg.Pads[5];if(controllers.Action(safe,cfg.PadHoldMs)==5){Emergency();return;}int nav=controllers.MenuAction();if(VersionInfo.IsDev&&bridge==null)return;if(nav!=0){if(VersionInfo.IsDev)PadDiagnostics.Event("menu navigation="+nav+" foreground="+(GetForegroundWindow()==quickMenu.Handle));quickMenu.Navigate(nav);}return;}
                 if(fields.Any(f=>f.Focused)){controllers.Reset();return;}
@@ -921,6 +922,7 @@ namespace GameSwitch {
         }
     }
 }
+
 
 
 

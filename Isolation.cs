@@ -167,19 +167,28 @@ namespace GameSwitch {
             return states.Count==1&&neutral;
         }
         readonly object sync=new object();readonly IsolationGate gate=new IsolationGate();
-        VirtualPad pad;Thread worker;bool stop;string failure;
+        VirtualPad pad;Thread worker;bool stop;string failure;bool disconnected;
         readonly int physical,localVirtual;readonly string sourceIdentity,virtualIdentity;readonly IntPtr sony;PadReport latest;long last;
         string priorPhase,priorIn,priorOut;ushort priorButtons;long priorSample,priorSlotCheck;bool reportedFailure;
         public static int SingleXInput(){int slot=-1;for(uint i=0;i<4;i++){XState x;if(XInputGetState(i,out x)==0){if(slot>=0)throw new InvalidOperationException("Оставьте подключённым только один физический XInput-геймпад.");slot=(int)i;}}return slot;}
         public int VirtualSlot {get{return localVirtual;}}
         public string Failure {get{lock(sync)return failure;}}
-        public PadBridge(int slot,IntPtr sonyHandle,PadReport report){
+        public bool Disconnected {get{lock(sync)return disconnected;}}
+        public string SourceIdentity {get{return sourceIdentity;}}
+        internal static bool OnlyVirtualRemains(IDictionary<int,string> slots,string virtualId){
+            return slots.Count==1&&!String.IsNullOrEmpty(virtualId)&&String.Equals(slots.Values.First(),virtualId,StringComparison.Ordinal);
+        }
+        internal static bool SameReconnectCandidate(HideCandidate previous,HideCandidate current){
+            return previous!=null&&current!=null&&previous.Ids!=null&&current.Ids!=null&&previous.Ids.Length>0&&
+                new HashSet<string>(previous.Ids,StringComparer.OrdinalIgnoreCase).SetEquals(current.Ids);
+        }
+        public PadBridge(int slot,IntPtr sonyHandle,PadReport report,string expectedSource=null){
             if(slot<0&&sonyHandle==IntPtr.Zero)throw new InvalidOperationException("Нажмите кнопку на подключённом геймпаде и повторите.");
             sony=sonyHandle;latest=report;last=Stopwatch.GetTimestamp();
             var before=LocalSlots();
             sourceIdentity=slot>=0&&before.ContainsKey(slot)?before[slot]:null;
             PadDiagnostics.Event("bridge local slots before: "+SlotSummary(before));
-            if(slot>=0&&(before.Count!=1||String.IsNullOrEmpty(sourceIdentity)))throw new InvalidOperationException("Не удалось однозначно определить физический XInput.");
+            if(slot>=0&&(before.Count!=1||String.IsNullOrEmpty(sourceIdentity)||(expectedSource!=null&&!String.Equals(sourceIdentity,expectedSource,StringComparison.Ordinal))))throw new InvalidOperationException("Не удалось однозначно определить физический XInput.");
             int p=-1,v=-1;Dictionary<int,string> after=null;
             pad=new VirtualPad();
             try{
@@ -204,7 +213,7 @@ namespace GameSwitch {
             }catch{pad.Dispose();throw;}
         }
         public void Raw(IntPtr handle,PadReport report){if(handle!=sony||physical>=0)return;lock(sync){latest=report;last=Stopwatch.GetTimestamp();}}
-        public void Removed(IntPtr handle){if(physical<0&&handle==sony)lock(sync){last=0;failure="PlayStation отключён. Перезапустите изоляцию.";}}
+        public void Removed(IntPtr handle){if(physical<0&&handle==sony)lock(sync){last=0;disconnected=true;failure="PlayStation отключён.";}}
         public bool Mute(bool yes){
             lock(sync){
                 gate.SetMuted(yes);
@@ -237,9 +246,12 @@ namespace GameSwitch {
                             long now=Stopwatch.GetTimestamp();
                             if((now-priorSlotCheck)*1000.0/Stopwatch.Frequency>=250){
                                 priorSlotCheck=now;var slots=LocalSlots();int p,v;
-                                if(!ResolveSlots(slots,sourceIdentity,physical<0,out p,out v)||p!=physical||v!=localVirtual||!String.Equals(slots[v],virtualIdentity,StringComparison.Ordinal))failure="XInput-слоты изменились. Перезапустите изоляцию.";
+                                if(!ResolveSlots(slots,sourceIdentity,physical<0,out p,out v)||p!=physical||v!=localVirtual||!String.Equals(slots[v],virtualIdentity,StringComparison.Ordinal)){
+                                    disconnected=physical>=0&&OnlyVirtualRemains(slots,virtualIdentity);
+                                    failure=disconnected?"XInput отключён.":"XInput-слоты изменились. Перезапустите изоляцию.";
+                                }
                             }
-                            if(failure==null&&physical>=0){XState x;if(XInputGetState((uint)physical,out x)!=0)failure="XInput отключён. Перезапустите изоляцию.";else value=x.Report;}
+                            if(failure==null&&physical>=0){XState x;if(XInputGetState((uint)physical,out x)!=0){disconnected=OnlyVirtualRemains(LocalSlots(),virtualIdentity);failure="XInput отключён.";}else value=x.Report;}
                             else if(last!=0&&(Stopwatch.GetTimestamp()-last)*1000.0/Stopwatch.Frequency<300)value=latest;
                         }
                         var output=failure==null?gate.Filter(value):new PadReport();
@@ -255,7 +267,7 @@ namespace GameSwitch {
                                 priorButtons=value.Buttons;priorSample=time;
                             }
                         }
-                    }catch(Exception ex){failure=ex.Message;PadDiagnostics.Event("bridge send failed: "+ex.Message);try{pad.Send(new PadReport());}catch{}return;}
+                    }catch(Exception ex){disconnected=false;failure=ex.Message;PadDiagnostics.Event("bridge send failed: "+ex.Message);try{pad.Send(new PadReport());}catch{}return;}
                 }
                 Thread.Sleep(4);
             }
@@ -266,6 +278,9 @@ namespace GameSwitch {
         PadBridge bridge;IntPtr lastSony;PadReport lastSonyReport;DateTime lastSonyTime;
         bool isolationPreparing,autoAttempted,isolationRebootRequired,isolationSettingsOpen;
         DateTime detectedSince=DateTime.MinValue;
+        HideCandidate activeCandidate,reconnectCandidate;
+        string reconnectSource;
+        DateTime reconnectSince=DateTime.MinValue;
         string lastIsolationStatus="Ожидание геймпада";
         void ObserveSony(IntPtr handle,string device,byte[] bytes){
             PadReport value;if(!PadReport.Sony(device,bytes,out value))return;
@@ -275,15 +290,82 @@ namespace GameSwitch {
         }
         bool SonyRecent {get{return lastSony!=IntPtr.Zero&&(DateTime.UtcNow-lastSonyTime).TotalSeconds<10;}}
         void StopIsolation(){
+            activeCandidate=reconnectCandidate=null;reconnectSource=null;reconnectSince=DateTime.MinValue;
             if(bridge!=null){var previous=bridge;bridge=null;try{previous.Dispose();}catch(Exception ex){PadDiagnostics.Event("bridge dispose: "+ex.Message);}}
             if(controllers!=null)controllers.ExcludedXInputIndex=-1;
             if(IsolationSystem.Pending)try{IsolationSystem.Restore();PadDiagnostics.Event("physical input restored");}catch(Exception ex){PadDiagnostics.Event("restore failed: "+ex.Message);if(!IsDisposed)Report("Не удалось восстановить геймпад. Повторите в настройках компонентов.",true);}
         }
         bool MuteIsolation(bool value){return bridge!=null&&bridge.Mute(value);}
+        void HandleBridgeFailure(){
+            var previous=bridge;if(previous==null)return;
+            string error=previous.Failure;if(error==null)return;
+            bool recover=previous.Disconnected&&activeCandidate!=null&&IsolationSystem.Pending&&cfg.PadEnabled;
+            if(recover){
+                // Keep the already verified HidHide configuration and its watchdog. Restoring it
+                // here would let Steam open the physical device before the next hide operation.
+                reconnectCandidate=activeCandidate;reconnectSource=previous.SourceIdentity;activeCandidate=null;
+                reconnectSince=DateTime.MinValue;bridge=null;
+                try{previous.Dispose();}catch(Exception ex){PadDiagnostics.Event("reconnect dispose failed: "+ex.Message);recover=false;}
+                controllers.ExcludedXInputIndex=-1;controllers.Reset();
+            }
+            if(quickMenu!=null&&!quickMenu.IsDisposed)quickMenu.Close();
+            autoAttempted=true;
+            if(recover){
+                lastIsolationStatus="Геймпад отключён. Ожидаем автоматическое подключение.";
+                PadDiagnostics.Event("reconnect waiting: "+error);Report(lastIsolationStatus);
+            }else{
+                StopIsolation();lastIsolationStatus="Перехват отключён: "+error;
+                PadDiagnostics.Event("bridge disconnected: "+error);Report(lastIsolationStatus,true);
+            }
+        }
+        async void ResumeIsolation(){
+            var expected=reconnectCandidate;var source=reconnectSource;
+            if(expected==null||isolationPreparing)return;
+            isolationPreparing=true;
+            PadBridge next=null;
+            try{
+                PadDiagnostics.Event("reconnect verification: "+expected.Name);
+                var actual=await Task.Run(()=>IsolationSystem.VerifyRetained(expected));
+                if(IsDisposed||!cfg.PadEnabled||!Object.ReferenceEquals(expected,reconnectCandidate)){StopIsolation();return;}
+                int physical=PadBridge.SingleXInput();IntPtr sony=IntPtr.Zero;
+                if(source==null){if(physical>=0||!SonyRecent)throw new InvalidOperationException("Исходный PlayStation не обнаружен.");sony=lastSony;}
+                else if(physical<0)throw new InvalidOperationException("Исходный XInput не обнаружен.");
+                if(source==null)await Task.Run(()=>IsolationSystem.VerifySonyAccess(actual,true));
+                else await Task.Run(()=>IsolationSystem.VerifyXInputHidden());
+                if(IsDisposed||!cfg.PadEnabled||!Object.ReferenceEquals(expected,reconnectCandidate)){StopIsolation();return;}
+                // Recheck the physical slot after the independent probe. The constructor also
+                // matches the previous XInput fingerprint and verifies one public neutral pad.
+                physical=PadBridge.SingleXInput();
+                if(source==null){if(physical>=0||!SonyRecent||lastSony!=sony)throw new InvalidOperationException("PlayStation изменился при восстановлении.");}
+                else if(physical<0)throw new InvalidOperationException("XInput отключился при восстановлении.");
+                var report=lastSonyReport;
+                next=await Task.Run(()=>new PadBridge(physical,sony,report,source));
+                if(IsDisposed||!cfg.PadEnabled||!Object.ReferenceEquals(expected,reconnectCandidate)){next.Dispose();next=null;StopIsolation();return;}
+                bridge=next;next=null;controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
+                if(!bridge.Mute(false))throw new InvalidOperationException("Виртуальный контроллер не готов.");
+                activeCandidate=actual;reconnectCandidate=null;reconnectSource=null;reconnectSince=DateTime.MinValue;
+                lastIsolationStatus="Геймпад подключён: перехват автоматически восстановлен";
+                PadDiagnostics.Event("reconnect succeeded");Report(lastIsolationStatus);
+            }catch(Exception ex){
+                if(next!=null)try{next.Dispose();}catch{}
+                StopIsolation();autoAttempted=true;lastIsolationStatus="Автовосстановление не удалось: "+ex.Message;
+                PadDiagnostics.Event("reconnect failed: "+ex.Message);if(!IsDisposed)Report(lastIsolationStatus,true);
+            }finally{isolationPreparing=false;}
+        }
         void PollAutomaticIsolation(){
             if(!VersionInfo.IsDev||isolationPreparing||isolationSettingsOpen||busy||menuTransition||testingController||padLearn>=0||(quickMenu!=null&&!quickMenu.IsDisposed))return;
-            if(!cfg.PadEnabled){if(bridge!=null)StopIsolation();return;}
+            if(!cfg.PadEnabled){if(bridge!=null||reconnectCandidate!=null)StopIsolation();return;}
             if(bridge!=null)return;
+            if(reconnectCandidate!=null){
+                // The old virtual pad has been removed. Wait for a stable physical connection,
+                // even while Steam is running; never start the initial modal setup path.
+                if(!IsolationSystem.Pending||!IsolationSystem.Consent||!IsolationSystem.DriversReady){StopIsolation();return;}
+                bool ready=controllers.HasGamepad&&(reconnectSource!=null||SonyRecent);
+                if(!ready){reconnectSince=DateTime.MinValue;return;}
+                if(reconnectSince==DateTime.MinValue)reconnectSince=DateTime.UtcNow;
+                if((DateTime.UtcNow-reconnectSince).TotalSeconds>=2)ResumeIsolation();
+                return;
+            }
             if(!controllers.HasGamepad){autoAttempted=false;detectedSince=DateTime.MinValue;return;}
             if(detectedSince==DateTime.MinValue)detectedSince=DateTime.UtcNow;
             if(autoAttempted||(DateTime.UtcNow-detectedSince).TotalSeconds<2||!IsolationSystem.Consent||isolationRebootRequired||!IsolationSystem.DriversReady||IsolationSystem.Pending)return;
@@ -312,7 +394,7 @@ namespace GameSwitch {
         async Task<bool> EnsureIsolation(bool interactive){
             if(!VersionInfo.IsDev)return true;
             if(bridge!=null&&bridge.Failure==null)return true;
-            if(isolationPreparing)return false;
+            if(isolationPreparing||reconnectCandidate!=null)return false;
             isolationPreparing=true;autoAttempted=true;
             string stage="start";
             try{
@@ -373,7 +455,7 @@ namespace GameSwitch {
                 stage="bridge";
                 bridge=new PadBridge(physical,sony,lastSonyReport);controllers.ExcludedXInputIndex=bridge.VirtualSlot;controllers.Reset();
                 if(!bridge.Mute(false))throw new InvalidOperationException("Не удалось подготовить виртуальный контроллер.");
-                lastIsolationStatus="Готово: быстрое меню перехватывает геймпад";PadDiagnostics.Event(lastIsolationStatus);Report(lastIsolationStatus);return true;
+                activeCandidate=candidate;lastIsolationStatus="Готово: быстрое меню перехватывает геймпад";PadDiagnostics.Event(lastIsolationStatus);Report(lastIsolationStatus);return true;
             }catch(Exception ex){
                 StopIsolation();lastIsolationStatus="Не готово: "+ex.Message;PadDiagnostics.Event("preparation failed at "+stage+": "+ex.Message);
                 if(!IsDisposed){Report(lastIsolationStatus,true);if(interactive&&!menuCancelRequested)Report(lastIsolationStatus+" Меню не откроется без изоляции. Экспортируйте диагностику из настроек.",true);}
@@ -402,3 +484,4 @@ namespace GameSwitch {
         }
     }
 }
+

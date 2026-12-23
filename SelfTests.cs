@@ -68,6 +68,15 @@ namespace GameSwitch {
         }
         public static int Run(){
             try{
+                // Reconnect is allowed only after the physical source disappears, with the
+                // known virtual device still present; ambiguous or unknown slots fail closed.
+                Assert(PadBridge.OnlyVirtualRemains(new Dictionary<int,string>{{3,"virtual"}},"virtual"),"reconnect after physical disconnect");
+                Assert(!PadBridge.OnlyVirtualRemains(new Dictionary<int,string>{{0,"physical"},{1,"virtual"}},"virtual"),"no reconnect for slot reorder");
+                Assert(!PadBridge.OnlyVirtualRemains(new Dictionary<int,string>{{1,"other"}},"virtual"),"no reconnect for unknown remaining controller");
+                Assert(!PadBridge.OnlyVirtualRemains(new Dictionary<int,string>(), "virtual"),"no reconnect for vanished virtual controller");
+                var originalPad=new HideCandidate{Ids=new[]{@"HID\VID_1234&PID_5678\a",@"USB\VID_1234&PID_5678\b"}};
+                Assert(PadBridge.SameReconnectCandidate(originalPad,new HideCandidate{Ids=new[]{@"usb\vid_1234&pid_5678\B",@"hid\vid_1234&pid_5678\A"}}),"same reconnect identity regardless of ID order/case");
+                Assert(!PadBridge.SameReconnectCandidate(originalPad,new HideCandidate{Ids=new[]{@"HID\VID_1234&PID_5678\different"}}),"different physical reconnect rejected");
                 // Regression: HidHide 1.5.230 on localized Windows can exit successfully with a cut-off JSON string.
                 bool truncated=false;try{IsolationSystem.ParseInventory("[{\"friendlyName\":\"Actions DP-HS-1015\",\"devices\":[{\"description\":\"HID-");}catch(FormatException){truncated=true;}
                 Assert(truncated,"truncated HidHide inventory rejected without using partial rows");
@@ -261,6 +270,7 @@ namespace GameSwitch {
         }
     }
 }
+
 
 
 
